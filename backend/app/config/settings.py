@@ -3,6 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,13 @@ class Settings(BaseSettings):
     backoff_initial_s: float = 1.0
     backoff_max_s: float = 60.0
     data_dir: Path = Path("./data")
+    # Optional remote archive. Keep the secret key in the hosting provider's env vars.
+    supabase_url: str | None = None
+    supabase_bucket: str = "obis-market-data"
+    supabase_secret_key: SecretStr | None = None
+    archive_interval_s: float = 15.0
+    archive_min_age_s: float = 10.0
+    archive_local_retention_hours: float = 1.0
     cors_origins: list[str] = ["http://localhost:5173"]
     log_level: str = "INFO"
     ws_idle_timeout_s: float = 15.0

@@ -20,6 +20,7 @@ from app.api.websocket.hub import ConnectionHub
 from app.config.settings import Settings
 from app.ingestion.collector import Collector, build_storage
 from app.services.analytics_service import AnalyticsService
+from app.storage.supabase_archive import SupabaseParquetArchive
 
 log = structlog.get_logger()
 
@@ -45,6 +46,19 @@ class MarketRuntime:
         self.settings = settings
         self.hub = hub
         self.storage = build_storage(settings)
+        self.archive: SupabaseParquetArchive | None = None
+        if settings.supabase_url and settings.supabase_secret_key:
+            self.archive = SupabaseParquetArchive(
+                settings.data_dir / "raw",
+                settings.supabase_url,
+                settings.supabase_bucket,
+                settings.supabase_secret_key.get_secret_value(),
+                interval_s=settings.archive_interval_s,
+                min_age_s=settings.archive_min_age_s,
+                local_retention_hours=settings.archive_local_retention_hours,
+            )
+        else:
+            log.warning("supabase_archive_disabled", reason="Supabase URL or secret key is missing")
         self.symbols: dict[str, SymbolRuntime] = {}
         self._sampler: asyncio.Task | None = None
         self._started_at = time.time()
@@ -55,7 +69,10 @@ class MarketRuntime:
     async def start(self) -> None:
         s = self.settings
         recovery = await self.storage.start()
-        log.info("runtime_start", symbols=s.symbols, recovery=vars(recovery))
+        if self.archive is not None:
+            await self.archive.start()
+        log.info("runtime_start", symbols=s.symbols, recovery=vars(recovery),
+                 supabase_archive_enabled=self.archive is not None)
         for sym in s.symbols:
             self.symbols[sym.upper()] = self._build_symbol(sym.upper())
         for sr in self.symbols.values():
@@ -100,6 +117,8 @@ class MarketRuntime:
         for sr in self.symbols.values():
             await sr.collector.stop()
         await self.storage.stop()  # flush everything the collectors queued
+        if self.archive is not None:
+            await self.archive.stop()  # final pass uploads the final atomic Parquet files
         log.info("runtime_stopped")
 
     def get(self, symbol: str) -> SymbolRuntime | None:
@@ -154,6 +173,7 @@ class MarketRuntime:
             "uptime_s": round(time.time() - self._started_at, 1),
             "symbols": symbols,
             "storage": storage,
+            "archive": self.archive.stats() if self.archive is not None else {"enabled": False},
             "clients": self.hub.stats(),
             "process": self.process_stats,
         }
