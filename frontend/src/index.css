@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "@fontsource-variable/instrument-sans/index.css";
+
+/* Sonar palette: deep marine water, luminous depth soundings. Bids are sky blue and asks
+   amber (a colour-blind-safe pair); the classic green/red scheme is available in settings. */
+:root {
+  --water-0: #0d1b26; /* page */
+  --water-1: #12222f; /* panels */
+  --water-2: #1a2e3f; /* raised / hover */
+  --line: #26405a;
+  --line-soft: #1d3246;
+  --text: #d9e6f2;
+  --dim: #8aa3ba;
+  --faint: #6a8399;
+  --bid: #4cb4ff;
+  --ask: #ffb347;
+  --add: #78ebff;
+  --remove: #b388ff;
+  --ok: #4ad6a7;
+  --warn: #ffd166;
+  --bad: #ff6b7a;
+  color-scheme: dark;
+}
+:root[data-scheme="classic"] {
+  --bid: #40c878;
+  --ask: #ff6373;
+  --add: #78eba0;
+  --remove: #ffd25a;
+}
+
+@theme inline {
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-water-0: var(--water-0);
+  --color-water-1: var(--water-1);
+  --color-water-2: var(--water-2);
+  --color-line: var(--line);
+  --color-line-soft: var(--line-soft);
+  --color-ink: var(--text);
+  --color-dim: var(--dim);
+  --color-faint: var(--faint);
+  --color-bid: var(--bid);
+  --color-ask: var(--ask);
+  --color-add: var(--add);
+  --color-remove: var(--remove);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--water-0);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p { margin: 0; }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--bid); outline-offset: 2px; border-radius: 3px; }
+
+.panel { background: var(--water-1); border: 1px solid var(--line-soft); border-radius: 6px; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 12px; border-bottom: 1px solid var(--line-soft); min-height: 38px; }
+.panel-title { font-size: 13px; font-weight: 600; letter-spacing: 0.005em; }
+.panel-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.panel-fill { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+.ctl { background: var(--water-0); border: 1px solid var(--line); border-radius: 3px; padding: 3px 8px; color: var(--text); }
+.ctl:hover { border-color: var(--dim); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.seg > button { background: transparent; border: 0; padding: 3px 9px; color: var(--dim); }
+.seg > button + button { border-left: 1px solid var(--line); }
+.seg > button[aria-pressed="true"] { background: var(--water-2); color: var(--text); }
+.seg > button:hover { color: var(--text); }
+
+.num { font-variant-numeric: tabular-nums; }
+.muted { color: var(--dim); }
+.faint { color: var(--faint); }
+.bid { color: var(--bid); }
+.ask { color: var(--ask); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}
+@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.breathe { animation: breathe 2.4s ease-in-out infinite; }

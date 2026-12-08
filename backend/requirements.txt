@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+websockets
+httpx
+pydantic
+pydantic-settings
+numpy
+polars
+pyarrow
+sortedcontainers
+orjson
+structlog
+psutil
+pytest
+pytest-asyncio
+ruff
+# added in later phases: torch, scikit-learn, sqlalchemy, asyncpg, alembic

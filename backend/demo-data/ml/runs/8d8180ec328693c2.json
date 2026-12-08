@@ -1,0 +1,119 @@
+{
+ "run_id": "8d8180ec328693c2",
+ "status": "complete",
+ "exchange": "binance_usdm",
+ "symbol": "DEMOUSDT",
+ "start_ms": null,
+ "end_ms": null,
+ "feature_version": "3561d7d3349e6307",
+ "replay_version": "1.0.0",
+ "config": {
+  "cadence_ms": 100,
+  "warmup_ms": 60000,
+  "max_book_age_ms": 1000,
+  "check_trade_gaps": true,
+  "gap_pad_ms": 10000,
+  "features": {
+   "depths": [
+    1,
+    5,
+    10,
+    20
+   ],
+   "liquidity_levels": 20,
+   "windows_ms": [
+    1000,
+    5000,
+    30000
+   ],
+   "pressure_window_ms": 5000,
+   "momentum_window_ms": 5000,
+   "absorption_window_ms": 5000,
+   "baseline_window_ms": 300000,
+   "baseline_min_span_ms": 60000,
+   "spread_window_ms": 30000,
+   "obi_decay": 0.3,
+   "obi_bps": 5.0,
+   "wall_ratio": 3.0,
+   "wall_min_age_ms": 5000,
+   "unusual_z": 4.0,
+   "pressure": {
+    "weights": {
+     "book_depth": 0.2,
+     "top_of_book": 0.15,
+     "order_flow": 0.3,
+     "trade_flow": 0.25,
+     "momentum": 0.1
+    },
+    "ofi_scale": 1.0,
+    "momentum_scale_bps": 2.0,
+    "neutral_threshold": 0.15,
+    "min_trade_count": 5,
+    "max_spread_bps": 5.0,
+    "trend_delta": 0.1,
+    "trend_window_ms": 5000
+   },
+   "absorption": {
+    "min_volume_multiple": 3.0,
+    "min_dominance": 0.6,
+    "max_move_bps": 0.5,
+    "replenish_ratio": 0.8
+   },
+   "sweep": {
+    "min_levels": 3,
+    "min_move_bps": 1.0,
+    "min_volume_multiple": 2.0,
+    "min_dominance": 0.5
+   },
+   "extended": {
+    "levels": 1000,
+    "bands_bps": [
+     1.0,
+     5.0,
+     10.0
+    ],
+    "zone_bps": 10.0,
+    "return_windows_ms": [
+     1000,
+     30000
+    ],
+    "vol_windows_ms": [
+     1000,
+     5000,
+     30000
+    ],
+    "change_windows_ms": [
+     1000,
+     5000
+    ],
+    "flow_window_ms": 5000,
+    "wall_window_ms": 30000,
+    "wall_replenish_min_frac": 0.1,
+    "large_trade_window_ms": 5000,
+    "large_trade_baseline_ms": 300000,
+    "large_trade_multiple": 5.0,
+    "large_trade_min_count": 20,
+    "slope_levels": 20,
+    "impact_min_depth_ratio": 0.05
+   }
+  }
+ },
+ "source_files": 3,
+ "source_bytes": 532890,
+ "baselines": 1,
+ "hours_total": 1,
+ "hours_done": 1,
+ "stats": {
+  "trades": 3071,
+  "depth_events": 9000,
+  "synchronizations": 1,
+  "depth_events_applied": 9000,
+  "observations": 9000,
+  "segment_end:end_of_data": 1,
+  "valid_book_ms": 899900
+ },
+ "output_digest": "4a8d4635328a6c9607b4a53a6a2629c49b1d6571e952e706e0769179339d4553",
+ "storage_gap_records": 0,
+ "analytics_gap_records": 0,
+ "exclusion_windows": 0
+}

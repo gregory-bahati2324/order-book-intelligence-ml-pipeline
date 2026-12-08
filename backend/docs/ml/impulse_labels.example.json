@@ -1,0 +1,30 @@
+{
+  "impulse_labels": {
+    "vol_method": "realized",
+    "vol_lookback_ms": 60000,
+    "vol_sample_ms": 1000,
+    "vol_horizon_ms": 0,
+    "start_reference": "origin",
+    "onset_multiplier": 0.5,
+    "onset_min_bps": 0.5,
+    "sharp_multiplier": 1.5,
+    "sharp_min_bps": 2.0,
+    "sharp_window_ms": 1000,
+    "significant_multiplier": 3.0,
+    "significant_min_bps": 4.0,
+    "continuation_window_ms": 10000,
+    "pullback_fraction": 0.3,
+    "round_trip_fee_bps": 10.0,
+    "cost_multiple": 0.0,
+    "max_duration_ms": 20000,
+    "reversal_fraction": 0.5,
+    "strong_multiplier": 5.0,
+    "strong_min_bps": 8.0,
+    "onset_lead_ms": 100,
+    "event_samples": 1,
+    "event_sample_spacing_ms": 500,
+    "neutral_horizon_ms": 5000,
+    "neutral_cooldown_ms": 3000,
+    "neutral_spacing_ms": 5000
+  }
+}

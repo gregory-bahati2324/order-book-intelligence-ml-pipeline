@@ -1,0 +1,63 @@
+{
+ "run_id": "8d8180ec328693c2",
+ "label_config_id": "1ef4f438871836d0",
+ "symbol": "DEMOUSDT",
+ "config": {
+  "horizons_ms": [
+   1000,
+   3000,
+   5000,
+   10000
+  ],
+  "primary_horizon_ms": 5000,
+  "vol_method": "realized",
+  "vol_lookback_ms": 60000,
+  "vol_sample_ms": 1000,
+  "up_multiplier": 1.5,
+  "down_multiplier": 1.5,
+  "min_move_bps": 1.0,
+  "round_trip_fee_bps": 10.0,
+  "cost_multiple": 0.0,
+  "ambiguity_interval_ms": 100,
+  "ambiguity_policy": "drop"
+ },
+ "segments": 1,
+ "per_horizon_ms": {
+  "1000": {
+   "DOWN": 736,
+   "NEUTRAL": 6941,
+   "UP": 713,
+   "ok": 8390,
+   "incomplete_future_horizon": 10,
+   "insufficient_volatility_history": 0,
+   "ambiguous": 0
+  },
+  "3000": {
+   "DOWN": 714,
+   "NEUTRAL": 6885,
+   "UP": 771,
+   "ok": 8370,
+   "incomplete_future_horizon": 30,
+   "insufficient_volatility_history": 0,
+   "ambiguous": 0
+  },
+  "5000": {
+   "DOWN": 704,
+   "NEUTRAL": 6825,
+   "UP": 821,
+   "ok": 8350,
+   "incomplete_future_horizon": 50,
+   "insufficient_volatility_history": 0,
+   "ambiguous": 0
+  },
+  "10000": {
+   "DOWN": 764,
+   "NEUTRAL": 6695,
+   "UP": 841,
+   "ok": 8300,
+   "incomplete_future_horizon": 100,
+   "insufficient_volatility_history": 0,
+   "ambiguous": 0
+  }
+ }
+}
