@@ -1,5 +1,7 @@
 # Offline data pipeline
 
+> Growing a dataset from data downloaded on different days, with Parquet export for the GRU/LSTM notebooks: see [INCREMENTAL_DATASETS.md](INCREMENTAL_DATASETS.md) (`python -m app.ml prepare`).
+
 ```
 data/raw  (collector, read-only here)
   depth + trades + baselines

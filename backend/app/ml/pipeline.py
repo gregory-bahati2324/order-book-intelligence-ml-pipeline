@@ -104,8 +104,16 @@ def replay_symbol(
     progress: Progress = lambda p: None,
     should_stop: Callable[[], bool] = lambda: False,
     tail_ms: int = 60_000,
+    context_floor_ms: int | None = None,
 ) -> dict:
     """Replay captured data and persist features, mid path and segments.
+
+    ``context_floor_ms`` (optional; used by the incremental preparation): never read raw hours
+    before this time as warm-up context. Without it the replay starts at the last baseline
+    received before ``start_ms``; for a capture session that begins after a pause that is a
+    baseline of an EARLIER session, so that whole session would be replayed again only to be
+    discarded. The caller places the floor only in a stretch without raw data, where it cannot
+    remove usable context.
 
     The unit of work is one source hour: its output and a checkpoint of the complete
     engine state are written atomically, so an interrupted run continues exactly.
@@ -124,6 +132,8 @@ def replay_symbol(
                   if b.recv_time_ns // 1_000_000 <= start_ms]
         anchor = before[-1] if before else start_ms
         first_hour = anchor - anchor % HOUR_MS - HOUR_MS
+        if context_floor_ms is not None:
+            first_hour = max(first_hour, context_floor_ms - context_floor_ms % HOUR_MS)
     stop_at = None if end_ms is None else end_ms + tail_ms  # tail completes label horizons
     hours = source.hours(first_hour, stop_at)
     if not hours:
@@ -154,6 +164,8 @@ def replay_symbol(
         "version": REPLAY_VERSION, "files": files,
         "exclusions": [(e.start_ms, e.end_ms, e.reason) for e in exclusions],
     }
+    if context_floor_ms is not None and start_ms is not None:
+        identity["context_floor_ms"] = context_floor_ms  # absent otherwise: old run ids stay valid
     run_id = stable_hash(identity)
     manifest_path = ml / "runs" / f"{run_id}.json"
     ckpt = ml / "runs" / f"{run_id}.ckpt"

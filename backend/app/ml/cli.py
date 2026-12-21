@@ -20,6 +20,12 @@ from app.config.settings import get_settings
 from app.ml import inspect_data as insp
 from app.ml.config import ConfigError, load_configs, load_impulse_config
 from app.ml.dataset import validate_dataset
+from app.ml.incremental import (
+    IncrementalError,
+    load_incremental_config,
+    prepare,
+    validate_export,
+)
 from app.ml.pipeline import (
     build_from_runs,
     impulse_label_run,
@@ -158,6 +164,39 @@ def cmd_build(a) -> int:
     return 0
 
 
+def cmd_prepare(a) -> int:
+    """Process new raw data, grow the accumulated dataset, export both Parquet variants."""
+    signal.signal(signal.SIGINT, _request_stop)
+    _low_priority()
+    cfg_path = Path(a.config) if a.config else None
+    rcfg, lcfg, dcfg = load_configs(cfg_path)
+    icfg = _impulse_config(a)
+    inc = load_incremental_config(cfg_path, {
+        "merge_gap_hours": a.merge_gap_hours, "max_unit_hours": a.max_unit_hours,
+        "session_gap_ms": a.session_gap_ms, "hash_files": False if a.no_hash else None,
+    })
+    try:
+        result = prepare(
+            Path(a.data_dir), a.symbols, rcfg, lcfg, dcfg, icfg, inc, dry_run=a.dry_run,
+            force_export=a.force_export, make_zip=a.zip, progress=log_progress,
+            should_stop=lambda: _stop,
+        )
+    except IncrementalError as exc:
+        print(f"prepare stopped: {exc}", file=sys.stderr)
+        return 1
+    emit(result)
+    return 0
+
+
+def cmd_validate_export(a) -> int:
+    problems = {v: validate_export(Path(a.dir) / v) for v in ("normalized", "not_normalized")
+                if (Path(a.dir) / v).exists()}
+    if not problems:  # a single variant directory was given
+        problems = {Path(a.dir).name: validate_export(Path(a.dir))}
+    emit({"dir": a.dir, "ok": not any(problems.values()), "problems": problems})
+    return 1 if any(problems.values()) else 0
+
+
 def _dataset_dir(a) -> Path:
     return Path(a.data_dir) / "ml" / "sequences" / a.dataset
 
@@ -244,6 +283,27 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config")
     s.add_argument("--force", action="store_true")
     label_method(s)
+    s = add("prepare", cmd_prepare,
+            "incrementally process new raw data and export normalized + not normalized Parquet")
+    s.add_argument("--symbols", nargs="+", help="default: every symbol found in the raw data")
+    s.add_argument("--config")
+    s.add_argument("--dry-run", action="store_true",
+                   help="show what would be processed; change nothing")
+    s.add_argument("--zip", action="store_true",
+                   help="also write one zip per variant (for upload)")
+    s.add_argument("--force-export", action="store_true",
+                   help="rewrite the export of this dataset id (the old one is kept beside it)")
+    s.add_argument("--merge-gap-hours", type=int,
+                   help="missing raw hours tolerated inside one unit")
+    s.add_argument("--max-unit-hours", type=int,
+                   help="longest replay unit in hours (0 = unlimited)")
+    s.add_argument("--session-gap-ms", type=int,
+                   help="holes longer than this are reported as session gaps")
+    s.add_argument("--no-hash", action="store_true",
+                   help="fingerprint raw files by size only (faster, weaker change detection)")
+    label_method(s)
+    add("validate-export", cmd_validate_export, "check an exported Parquet dataset").add_argument(
+        "--dir", required=True, help="exports/<dataset_id> (both variants) or one variant folder")
     for name, func, help_ in (
         ("validate-dataset", cmd_validate_dataset, "check integrity and leakage"),
         ("label-distribution", cmd_labels_report, "show label counts"),

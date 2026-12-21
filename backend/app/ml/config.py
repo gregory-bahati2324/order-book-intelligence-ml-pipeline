@@ -248,10 +248,12 @@ def _build(cls: type, data: dict, base: Any = None) -> Any:
 
 def load_configs(path: Path | None) -> tuple[ReplayConfig, LabelConfig, DatasetConfig]:
     """JSON file with optional sections "replay", "features", "extended", "labels",
-    "impulse_labels", "dataset". Unknown keys are errors, so a typo cannot silently use a
-    default. The impulse section is read by ``load_impulse_config``."""
+    "impulse_labels", "dataset", "incremental". Unknown keys are errors, so a typo cannot
+    silently use a default. The impulse section is read by ``load_impulse_config`` and the
+    incremental section by ``app.ml.incremental.load_incremental_config``."""
     data = {} if path is None else json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    unknown = set(data) - {"replay", "features", "extended", "labels", "impulse_labels", "dataset"}
+    unknown = set(data) - {"replay", "features", "extended", "labels", "impulse_labels", "dataset",
+                           "incremental"}
     if unknown:
         raise ConfigError(f"unknown config sections: {sorted(unknown)}")
     feats = research_feature_config()
