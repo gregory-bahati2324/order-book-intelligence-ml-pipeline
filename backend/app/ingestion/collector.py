@@ -23,7 +23,7 @@ import websockets
 
 from app.config.settings import Settings, get_settings
 from app.exchanges.binance.client import BinanceRestClient
-from app.exchanges.binance.websocket import StreamRunner, stream_url
+from app.exchanges.binance.websocket import StreamRunner, routed_stream_urls
 from app.ingestion.pipeline import IngestionPipeline
 from app.storage.manager import StorageManager
 from app.utils.logging import configure_logging
@@ -84,15 +84,34 @@ class Collector:
             on_heatmap=on_heatmap,
             **hooks,
         )
-        self.runner = StreamRunner(
-            stream_url(settings.ws_base_url, self.symbol, settings.depth_speed),
-            connect=partial(websockets.connect, ping_interval=20, ping_timeout=20, max_queue=1024),
+        depth_url, trade_url = routed_stream_urls(
+            settings.ws_base_url,
+            self.symbol,
+            settings.depth_speed,
+            settings.ws_public_path,
+            settings.ws_market_path,
+        )
+        connect = partial(websockets.connect, ping_interval=20, ping_timeout=20, max_queue=1024)
+        common = dict(
+            connect=connect,
             on_message=self.pipeline.on_message,
-            on_connect=self.pipeline.connection_opened,
-            on_disconnect=self.pipeline.connection_closed,
             backoff_initial=settings.backoff_initial_s,
             backoff_max=settings.backoff_max_s,
             idle_timeout_s=settings.ws_idle_timeout_s,
+        )
+        # Depth (/public) drives order book synchronization; aggTrade (/market) is a separate
+        # connection because Binance routes the two stream classes to different endpoints.
+        self.runner = StreamRunner(
+            depth_url,
+            on_connect=self.pipeline.connection_opened,
+            on_disconnect=self.pipeline.connection_closed,
+            **common,
+        )
+        self.trade_runner = StreamRunner(
+            trade_url,
+            on_connect=self.pipeline.trade_connection_opened,
+            on_disconnect=self.pipeline.trade_connection_closed,
+            **common,
         )
         self._stop_event = asyncio.Event()
         self._tasks: list[asyncio.Task] = []
@@ -112,6 +131,7 @@ class Collector:
             log.info("collector_start", symbol=self.symbol, recovery=vars(recovery))
         self._tasks = [
             asyncio.create_task(self.runner.run(), name=f"ws-{self.symbol}"),
+            asyncio.create_task(self.trade_runner.run(), name=f"ws-trades-{self.symbol}"),
             asyncio.create_task(self.pipeline.run_snapshot_sampler(), name=f"snap-{self.symbol}"),
             asyncio.create_task(self.pipeline.run_heatmap_sampler(), name=f"heat-{self.symbol}"),
         ]
@@ -126,6 +146,7 @@ class Collector:
         self._started = False
         log.info("collector_stopping", symbol=self.symbol)
         self.runner.stop()
+        self.trade_runner.stop()
         for t in self._tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -152,6 +173,9 @@ class Collector:
             "storage": self.storage.stats(),
             "ws_connected": self.runner.connected,
             "ws_reconnects": self.runner.reconnects,
+            "trade_ws_connected": self.trade_runner.connected,
+            "trade_ws_reconnects": self.trade_runner.reconnects,
+            "trades_stalled": self.pipeline.trades_stalled(self.settings.trade_stall_s),
         }
 
     async def _metrics_loop(self, every_s: float = 10.0) -> None:
@@ -161,6 +185,13 @@ class Collector:
             m = self.snapshot_metrics()
             total = m["pipeline"]["messages"]
             log.info("metrics", msg_per_s=round((total - last) / every_s, 1), **m)
+            if m["trades_stalled"]:
+                log.error(
+                    "trade_stream_stalled",
+                    symbol=self.symbol,
+                    detail="depth is flowing but no aggTrade arrived; check the /market route",
+                    trade_ws_connected=m["trade_ws_connected"],
+                )
             last = total
 
 

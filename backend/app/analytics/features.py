@@ -126,6 +126,15 @@ class FeatureEngine:
         ext = 0 if self.cfg.extended is None else self.cfg.extended.levels
         return max(self._n_levels, ext)
 
+    def baseline_ready(self, ts_ms: int) -> bool:
+        """True once ``baseline_min_span_ms`` of trade history exists in this engine. Until
+        then absorption/sweep measurements are UNAVAILABLE (None), not zero. Replay uses this
+        same definition for its ``warm`` flag so the two can never disagree."""
+        return (
+            self._first_trade_ts is not None
+            and ts_ms - self._first_trade_ts >= self.cfg.baseline_min_span_ms
+        )
+
     # --------------------------------------------------------------------- input
 
     def reset_book(self) -> None:
@@ -286,13 +295,15 @@ class FeatureEngine:
             flags.extend(liq.unusual)
         reading.labels.extend(flags)
         if self._ext is not None:
-            ready = (
-                self._first_trade_ts is not None
-                and ts_ms - self._first_trade_ts >= cfg.baseline_min_span_ms
-            )
             f.update(
                 self._ext.features(
-                    ts_ms, f, liq, self._liq.wall_first_seen, absorption, sweep, ready
+                    ts_ms,
+                    f,
+                    liq,
+                    self._liq.wall_first_seen,
+                    absorption,
+                    sweep,
+                    self.baseline_ready(ts_ms),
                 )
             )
             f["pressure_score"] = None if reading.direction == "unavailable" else reading.score
@@ -305,7 +316,7 @@ class FeatureEngine:
         self, ts_ms: int, cur: _Snap
     ) -> tuple[AbsorptionSignal | None, SweepSignal | None]:
         cfg = self.cfg
-        if self._first_trade_ts is None or ts_ms - self._first_trade_ts < cfg.baseline_min_span_ms:
+        if not self.baseline_ready(ts_ms):
             return None, None
         self._baseline.expire(ts_ms)
         span = min(cfg.baseline_window_ms, ts_ms - self._first_trade_ts)

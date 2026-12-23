@@ -91,13 +91,18 @@ class ParquetStreamWriter:
         return n
 
     def flush(self) -> list[Path]:
+        """Write every buffered partition. A partition leaves the buffer only after its file
+        is safely in place, so if the disk fails half-way a retry writes the remaining
+        partitions and never duplicates the ones already written (the error propagates)."""
         written: list[Path] = []
-        for directory, rows in list(self._buf.items()):
+        for directory in list(self._buf):
+            rows = self._buf[directory]
+            n = len(rows)
             table = self._to_table(rows)
             if table is not None and table.num_rows:
                 written.append(self._write_atomic(directory, table))
-        self._buf.clear()
-        self._pending = 0
+            self._pending -= n
+            del self._buf[directory]
         return written
 
     # ----------------------------------------------------------------- private
@@ -117,6 +122,7 @@ class ParquetStreamWriter:
                     good.append(r)
                 except (pa.ArrowInvalid, pa.ArrowTypeError, TypeError, KeyError) as exc:
                     self._reject(r, f"schema violation: {exc}")
+            rows[:] = good  # a retry after a disk error must not reject (and count) them twice
             if not good:
                 return None
             return pa.Table.from_pylist(good, schema=self.spec.schema)

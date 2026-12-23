@@ -17,8 +17,9 @@ SPECS = [FeatureSpec("a"), FeatureSpec("b", LOG), FeatureSpec("c", SLOG, MASK)]
 ICFG = ImpulseLabelConfig(
     vol_lookback_ms=5_000, vol_sample_ms=500, vol_horizon_ms=1_000,
     onset_multiplier=0.5, onset_min_bps=1.0, sharp_multiplier=1.0, sharp_min_bps=2.0,
-    sharp_window_ms=1_000, significant_multiplier=2.0, significant_min_bps=4.0,
-    continuation_window_ms=5_000, strong_multiplier=3.0, strong_min_bps=8.0, neutral_horizon_ms=2_000,
+    sharp_window_ms=1_000, significant_multiplier=0.5, significant_min_bps=1.0,
+    continuation_window_ms=5_000, impulse_pullback_fraction=0.2, pullback_fraction=0.2,
+    strong_multiplier=3.0, strong_min_bps=8.0, neutral_horizon_ms=2_000,
     neutral_cooldown_ms=1_000, neutral_spacing_ms=1_000, event_samples=2,
     event_sample_spacing_ms=300,
 )

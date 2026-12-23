@@ -140,7 +140,7 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
   const why = data ? describeEvent(data.event) : null
   const o = set.outcomes
   const st = set.movements_by_strength
-  const ref = cfg.start_reference === 'onset' ? 'the first departure beyond the onset threshold' : 'the last moment of rest before the price left'
+  const ref = cfg.start_reference === 'onset' ? 'the first departure beyond the onset threshold' : 'the rolling local low/high used as the measuring reference'
 
   return (
     <>
@@ -148,9 +148,9 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
         <div className="lbl-pad">
           <ol className="lbl-rules">
             <li>A point is labelled by what the price does right after it, found on the price path rather than decided for every {set.cadence_ms} ms timestamp. Distances are {cfg.vol_method === 'atr' ? 'average-true-range' : 'realized'} volatility over the previous {secs(cfg.vol_lookback_ms)}, never below a floor in bps.</li>
-            <li><b>Step 1, sharp:</b> within {secs(cfg.sharp_window_ms)} the price moves {cfg.sharp_multiplier}× volatility (at least {cfg.sharp_min_bps} bps) away from the point, up or down. A slower start is not sharp. The movement starts at {ref}.</li>
-            <li><b>Step 2, continuation:</b> from there it keeps going the same way to {cfg.significant_multiplier}× volatility (at least {cfg.significant_min_bps} bps{cfg.cost_multiple > 0 ? `, and ${cfg.cost_multiple}× fee plus spread` : ''}) within {secs(cfg.continuation_window_ms)}, giving back at most {Math.round(cfg.pullback_fraction * 100)}% of the sharp distance on the way. If it stalls or pulls back more, it is a false breakout.</li>
-            <li><b>▲ UP / ▼ DOWN</b> are the movements that pass both steps, <b>small</b> or <b>strong</b> (peak beyond {cfg.strong_multiplier}× volatility, at least {cfg.strong_min_bps} bps). That is metadata, not another label. The decision ends at least {cfg.onset_lead_ms} ms before the start, so the model never sees any of it.</li>
+            <li><b>Step 1, sharp impulse:</b> within {secs(cfg.sharp_window_ms)} the price moves {cfg.sharp_multiplier}× volatility (at least {cfg.sharp_min_bps} bps) away from a recent local reference, up or down. No market-wide reversal is required. During this phase, maximum pullback is {Math.round(cfg.impulse_pullback_fraction * 100)}% of the sharp distance.</li>
+            <li><b>Step 2, continuation:</b> only after the sharp impulse, price must extend by another {cfg.significant_multiplier}× volatility (at least {cfg.significant_min_bps} bps) in the same direction within {secs(cfg.continuation_window_ms)}, giving back at most {Math.round(cfg.pullback_fraction * 100)}% of the sharp distance. If it stalls or pulls back more, it is a false breakout.</li>
+            <li><b>▲ UP / ▼ DOWN</b> are the movements that pass both steps, <b>small</b> or <b>strong</b> (strong uses a total peak threshold of at least the sharp plus continuation distances, and the configured strong floor). That is metadata, not another label. The decision ends at least {cfg.onset_lead_ms} ms before the start, so the model never sees any of it.</li>
             <li><b>● NEUTRAL</b> decisions come only from quiet periods: no movement starts within {secs(cfg.neutral_horizon_ms)} after them, none ended within {secs(cfg.neutral_cooldown_ms)} before, and at least {secs(cfg.neutral_spacing_ms)} apart.</li>
           </ol>
         </div>

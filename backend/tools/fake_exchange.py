@@ -6,7 +6,11 @@
 
 Serves the two things the collector needs, speaking the real wire formats:
   * GET /fapi/v1/depth                 REST snapshot (consistent with the stream's update ids)
-  * WS  /stream?streams=...            combined depthUpdate (U/u/pu) + aggTrade frames
+  * WS  /public/stream?streams=...     depthUpdate (U/u/pu) frames
+  * WS  /market/stream?streams=...     aggTrade frames
+  Like the real exchange it ROUTES streams: @depth is served on /public (and on legacy
+  unrouted URLs) and @aggTrade only on /market. A connection never receives a stream it did
+  not subscribe to, and an unrouted connection silently receives no trades.
 
 Run:
     python -m tools.fake_exchange --port 9001 [--gap-every 45]
@@ -208,6 +212,20 @@ class SimExchange:
                 del self.walls[(side, idx)]
 
 
+def deliverable_kinds(request_path: str) -> set[str]:
+    """Frame kinds a connection receives, following Binance USD-M routing: @depth on /public
+    (and unrouted legacy URLs), @aggTrade on /market only, and only if subscribed."""
+    url = urlparse(request_path)
+    route = url.path.strip("/").split("/")[0]
+    streams = parse_qs(url.query).get("streams", [""])[0].split("/")
+    kinds: set[str] = set()
+    if route != "market" and any("@depth" in x for x in streams):
+        kinds.add("depth")
+    if route == "market" and any("@aggTrade" in x for x in streams):
+        kinds.add("trade")
+    return kinds
+
+
 @contextlib.asynccontextmanager
 async def serve_sim(
     sim: SimExchange,
@@ -218,14 +236,14 @@ async def serve_sim(
 ):
     """Start the REST + WebSocket servers and the market loop. Yields (rest_port, ws_port)
     — the same port, since both are served on one listener."""
-    clients: set = set()
+    clients: dict = {}  # websocket -> frame kinds it should receive ({"depth", "trade"})
 
     async def ws_handler(ws):
-        clients.add(ws)
+        clients[ws] = deliverable_kinds(ws.request.path)
         try:
             await ws.wait_closed()
         finally:
-            clients.discard(ws)
+            clients.pop(ws, None)
 
     async def process_request(connection, request):
         path = urlparse(request.path)
@@ -252,7 +270,9 @@ async def serve_sim(
                 if drop_depth and kind == "depth":
                     drop_depth = False  # state advanced but clients never see this event: a gap
                     continue
-                for ws in list(clients):
+                for ws, kinds in list(clients.items()):
+                    if kind not in kinds:
+                        continue
                     with contextlib.suppress(Exception):
                         await asyncio.wait_for(ws.send(frame.decode()), 1.0)
 

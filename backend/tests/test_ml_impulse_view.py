@@ -23,8 +23,10 @@ def market(n=9_000, seed=4):
 
 
 CFG = dict(vol_lookback_ms=5_000, vol_sample_ms=500, vol_horizon_ms=1_000, sharp_min_bps=2.0,
-           significant_min_bps=4.0, strong_min_bps=8.0, onset_min_bps=1.0, neutral_horizon_ms=2_000,
-           neutral_cooldown_ms=1_000, neutral_spacing_ms=1_000)
+           significant_multiplier=0.5, significant_min_bps=1.0, strong_multiplier=1.5,
+           strong_min_bps=3.0, impulse_pullback_fraction=0.2, pullback_fraction=0.2,
+           onset_min_bps=1.0, neutral_horizon_ms=2_000, neutral_cooldown_ms=1_000,
+           neutral_spacing_ms=1_000)
 
 
 def run_preview(overrides=None, lo_off=60_000, span=800_000):
@@ -44,7 +46,10 @@ def test_preview_returns_events_samples_and_a_summary_without_storing_anything()
     assert all(lo <= e["movement_start_ts"] < lo + 800_000 for e in out["events"])
     json.dumps(out)  # JSON-ready as it is
     for e in out["events"]:
-        assert e["movement_start_ts"] <= e["onset_ts"] <= e["confirmation_ts"] <= e["peak_ts"]
+        assert e["movement_start_ts"] <= e["onset_ts"] <= e["sharp_ts"] <= e["confirmation_ts"]
+        assert e["peak_ts"] <= e["end_ts"]
+        if e["outcome"] == LI.MOVEMENT:
+            assert e["confirmation_ts"] <= e["peak_ts"]
 
 
 def test_two_configurations_can_be_compared_on_the_same_window():
@@ -53,7 +58,7 @@ def test_two_configurations_can_be_compared_on_the_same_window():
                                   "significant_multiplier": 4.0, "significant_min_bps": 7.0,
                                   "strong_multiplier": 6.0, "strong_min_bps": 12.0})
     looser, _, _ = run_preview({"sharp_multiplier": 1.0, "sharp_min_bps": 1.5,
-                                "significant_multiplier": 1.5, "significant_min_bps": 3.0,
+                                "significant_multiplier": 0.5, "significant_min_bps": 0.5,
                                 "strong_multiplier": 3.0, "strong_min_bps": 6.0})
     n = lambda r: r["summary"]["UP"] + r["summary"]["DOWN"]  # noqa: E731
     assert n(stricter) < n(a) < n(looser)

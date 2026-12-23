@@ -19,7 +19,7 @@ from app.analytics.features import FeatureConfig
 SCHEMA_VERSION = 1
 REPLAY_VERSION = "1.0.0"
 LABEL_VERSION = "1.0.0"  # legacy first-passage labels (labels.py); unchanged
-IMPULSE_LABEL_VERSION = "2.1.0"  # impulse onset labels (labels_impulse.py)
+IMPULSE_LABEL_VERSION = "2.2.0"  # clean impulse + post-impulse continuation labels
 DATASET_VERSION = "1.0.0"
 
 
@@ -84,11 +84,11 @@ class LabelConfig:
 class ImpulseLabelConfig:
     """Impulse Onset Labeling (method ``impulse_onset``). See docs/ml/IMPULSE_ONSET_LABELS.md.
 
-    A point is labelled UP (DOWN) when the price first makes a SHARP move away from it, up
-    (down), and that move then CONTINUES the same way to a significant distance, giving back
-    at most a small pullback on the way. All distances are in basis points of the point's
-    price. A distance given as ``multiplier`` x sigma is volatility-adjusted; the matching
-    ``*_min_bps`` is its floor. Every field can be set from the ``"impulse_labels"`` section
+    A point is labelled UP (DOWN) when price makes a clean SHARP impulse from a recent local
+    reference and then extends farther in the same direction. No market-wide reversal is
+    required. The impulse and continuation have separate pullback limits. Distances are in
+    basis points; ``multiplier`` x sigma is volatility-adjusted and ``*_min_bps`` is its floor.
+    Every field can be set from the ``"impulse_labels"`` section
     of the config file or with ``--set name=value`` on the command line.
     """
 
@@ -105,13 +105,14 @@ class ImpulseLabelConfig:
     sharp_multiplier: float = 1.5
     sharp_min_bps: float = 2.0
     sharp_window_ms: int = 1_000  # the sharp distance must be covered within this time
-    # --- step 2, continuation: the move goes on the same way to a significant distance
+    # --- step 2, continuation: additional movement required after the sharp impulse peak
     significant_multiplier: float = 3.0
     significant_min_bps: float = 4.0
     continuation_window_ms: int = 10_000  # time allowed, after the sharp move, to get there
-    pullback_fraction: float = 0.3  # give-back allowed on the way, as a share of the sharp distance
+    impulse_pullback_fraction: float = 0.0  # default: no retracement during the sharp impulse
+    pullback_fraction: float = 0.1  # continuation give-back allowed, as a share of the sharp distance
     round_trip_fee_bps: float = 10.0  # assumption; used only with cost_multiple
-    cost_multiple: float = 0.0  # significant >= cost_multiple * (fees + spread); 0 disables
+    cost_multiple: float = 0.0  # additional continuation >= cost_multiple * (fees + spread); 0 disables
     # --- after it is confirmed: how far it is followed (peak and strength metadata)
     max_duration_ms: int = 20_000  # a movement is followed at most this long after its origin
     reversal_fraction: float = 0.5  # movement ends when this fraction of its gain is given back
@@ -142,9 +143,6 @@ class ImpulseLabelConfig:
             raise ConfigError("onset_min_bps must be positive")
         if self.sharp_multiplier < self.onset_multiplier or self.sharp_min_bps < self.onset_min_bps:
             raise ConfigError("the sharp distance must not be smaller than the onset distance")
-        if (self.significant_multiplier < self.sharp_multiplier
-                or self.significant_min_bps < self.sharp_min_bps):
-            raise ConfigError("the significant distance must not be smaller than the sharp distance")
         if (self.strong_multiplier < self.significant_multiplier
                 or self.strong_min_bps < self.significant_min_bps):
             raise ConfigError("the strong distance must not be smaller than the significant distance")
@@ -152,8 +150,11 @@ class ImpulseLabelConfig:
             raise ConfigError("sharp_window_ms and continuation_window_ms must be positive")
         if self.max_duration_ms < self.sharp_window_ms + self.continuation_window_ms:
             raise ConfigError("max_duration_ms must cover sharp_window_ms + continuation_window_ms")
-        if not 0 <= self.pullback_fraction < 1 or not 0 < self.reversal_fraction < 1:
-            raise ConfigError("pullback_fraction must be in [0, 1) and reversal_fraction in (0, 1)")
+        if (not 0 <= self.impulse_pullback_fraction < 1
+                or not 0 <= self.pullback_fraction < 1
+                or not 0 < self.reversal_fraction < 1):
+            raise ConfigError("impulse_pullback_fraction and pullback_fraction must be in [0, 1); "
+                              "reversal_fraction must be in (0, 1)")
         if self.vol_method == "atr" and self.vol_lookback_ms < self.vol_scale_ms:
             raise ConfigError("ATR needs a lookback of at least the volatility time scale")
         if self.onset_lead_ms < 1 or self.event_samples < 1 or self.event_sample_spacing_ms < 1:

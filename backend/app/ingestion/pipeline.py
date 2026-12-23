@@ -57,13 +57,15 @@ class IngestionPipeline:
         self.heatmap_range_bps = heatmap_range_bps
         self._on_heatmap = on_heatmap
         self._heatmap_seq = 0
-        self._on_trade = on_trade
+        # Analytics hooks run on the WebSocket path. A bug in one of them must never look
+        # like a transport failure (the runner would drop and reopen the connection).
+        self._on_trade = self._isolated("on_trade", on_trade)
         self.manager = OrderBookManager(
             self.symbol,
             self._fetch_and_record,
             retry_delay_s=snapshot_retry_s,
-            on_state_change=on_state_change,
-            on_applied=on_book_applied,
+            on_state_change=self._isolated("on_state_change", on_state_change),
+            on_applied=self._isolated("on_book_applied", on_book_applied),
         )
         # metrics
         self.messages = 0
@@ -71,17 +73,59 @@ class IngestionPipeline:
         self.trades = 0
         self.parse_errors = 0
         self.foreign_symbol_events = 0
+        self.ignored_frames = 0  # valid JSON that is neither depthUpdate nor aggTrade
+        self.hook_errors = 0
+        self.trade_connections = 0
         self._lat_sum_ns = 0
         self.max_latency_ns = 0
         self._last_parse_error_log = 0.0
+        self._last_hook_error_log = 0.0
+        self._first_depth_mono: float | None = None
+        self._last_depth_mono = 0.0
+        self._last_trade_mono: float | None = None
 
     # ---------------------------------------------------------- feed callbacks
 
     def connection_opened(self) -> None:
+        """The DEPTH connection is up: (re)start order book synchronization."""
         self.manager.connection_opened()
 
     def connection_closed(self, reason: str = "") -> None:
         self.manager.connection_closed()
+
+    def trade_connection_opened(self) -> None:
+        """The aggTrade connection is up. The book is unaffected; trades missed while it was
+        down show up as a trade-id gap, which replay turns into a segment boundary."""
+        self.trade_connections += 1
+        log.info("trade_stream_connected", symbol=self.symbol, connections=self.trade_connections)
+
+    def trade_connection_closed(self, reason: str = "") -> None:
+        log.warning("trade_stream_disconnected", symbol=self.symbol, reason=reason)
+
+    def trades_stalled(self, threshold_s: float) -> bool:
+        """True when depth keeps flowing but no aggTrade has arrived for ``threshold_s``.
+
+        This is the signature of a wrong/unrouted subscription: the depth stream is healthy
+        and the trade stream is silent, with no error anywhere.
+        """
+        if self._first_depth_mono is None or time.monotonic() - self._last_depth_mono > 5.0:
+            return False  # no depth either: that is a connectivity problem, reported elsewhere
+        last_trade = self._last_trade_mono
+        since = self._first_depth_mono if last_trade is None else last_trade
+        return time.monotonic() - since >= threshold_s
+
+    def _isolated(self, name: str, fn: Callable) -> Callable:
+        def call(*args):
+            try:
+                fn(*args)
+            except Exception as exc:  # noqa: BLE001 - a hook bug must not kill the feed
+                self.hook_errors += 1
+                now = time.monotonic()
+                if now - self._last_hook_error_log >= 5.0:
+                    self._last_hook_error_log = now
+                    log.error("hook_failed", hook=name, error=repr(exc))
+
+        return call
 
     def on_message(self, raw: bytes | str, recv_time_ns: int) -> None:
         """Called by the WebSocket runner for every frame. Must stay fast and must not raise."""
@@ -93,12 +137,16 @@ class IngestionPipeline:
             self._parse_error(exc, raw)
             return
         if event is None:
+            self.ignored_frames += 1
             return
         if event.symbol.upper() != self.symbol:
             self.foreign_symbol_events += 1
             return
         if isinstance(event, DepthEvent):
             self.depth_events += 1
+            self._last_depth_mono = time.monotonic()
+            if self._first_depth_mono is None:
+                self._first_depth_mono = self._last_depth_mono
             raw_text = None
             if self.store_raw:
                 raw_text = raw.decode() if isinstance(raw, bytes) else raw
@@ -106,6 +154,7 @@ class IngestionPipeline:
             self.manager.handle_event(event)
         else:
             self.trades += 1
+            self._last_trade_mono = time.monotonic()
             self.storage.submit("trades", trade_row(event, self.exchange))
             self._on_trade(event)
         lat = time.perf_counter_ns() - t0
@@ -185,6 +234,9 @@ class IngestionPipeline:
             "trades": self.trades,
             "parse_errors": self.parse_errors,
             "foreign_symbol_events": self.foreign_symbol_events,
+            "ignored_frames": self.ignored_frames,
+            "hook_errors": self.hook_errors,
+            "trade_connections": self.trade_connections,
             "avg_latency_us": round(self._lat_sum_ns / n / 1000, 1),
             "max_latency_us": round(self.max_latency_ns / 1000, 1),
             "sync_state": self.manager.state.value,

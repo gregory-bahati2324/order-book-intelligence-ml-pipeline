@@ -16,9 +16,38 @@ import structlog
 log = structlog.get_logger()
 
 
+PUBLIC_PATH = "/public"  # high-frequency public data: @depth, @depth@100ms
+MARKET_PATH = "/market"  # regular market data: @aggTrade
+
+
 def stream_url(ws_base: str, symbol: str, depth_speed: str = "100ms") -> str:
+    """LEGACY unrouted combined URL, kept only for compatibility with custom endpoints.
+
+    Binance USD-M Futures decommissioned the unrouted ``/stream`` and ``/ws`` URLs (after
+    2026-04-23): an unrouted connection only receives ``/public`` streams, so ``@aggTrade``
+    is silently never delivered on it. The collector uses ``routed_stream_urls`` instead.
+    """
     s = symbol.lower()
     return f"{ws_base}/stream?streams={s}@depth@{depth_speed}/{s}@aggTrade"
+
+
+def routed_stream_urls(
+    ws_base: str,
+    symbol: str,
+    depth_speed: str = "100ms",
+    public_path: str = PUBLIC_PATH,
+    market_path: str = MARKET_PATH,
+) -> tuple[str, str]:
+    """(depth_url, trade_url): one routed combined-stream URL per Binance traffic class.
+
+    ``@depth`` lives on ``/public`` and ``@aggTrade`` on ``/market``, so they need two
+    connections. Empty paths give plain ``/stream`` URLs for self-hosted simulators.
+    """
+    s, base = symbol.lower(), ws_base.rstrip("/")
+    return (
+        f"{base}{public_path}/stream?streams={s}@depth@{depth_speed}",
+        f"{base}{market_path}/stream?streams={s}@aggTrade",
+    )
 
 
 def backoff_delay(attempt: int, initial: float, maximum: float, rng: random.Random) -> float:

@@ -16,14 +16,15 @@ T0 = 1_700_000_000_000
 
 def cfg(**kw) -> ImpulseLabelConfig:
     """Fixed bps distances (multipliers 0) so results do not depend on measured volatility:
-    onset 1, sharp 3 within 1 s, significant 6 within 5 s of the sharp move, pullback 30% of
-    the sharp distance (0.9 bps), strong 10."""
+    onset 1, sharp 3 within 1 s, additional continuation 3 within 5 s after the sharp peak,
+    no impulse pullback, continuation pullback 10% of the sharp distance, strong 10."""
     base = dict(
         vol_lookback_ms=2_000, vol_sample_ms=500, vol_horizon_ms=1_000,
         onset_multiplier=0.0, onset_min_bps=1.0,
         sharp_multiplier=0.0, sharp_min_bps=3.0, sharp_window_ms=1_000,
-        significant_multiplier=0.0, significant_min_bps=6.0, continuation_window_ms=5_000,
-        pullback_fraction=0.3, strong_multiplier=0.0, strong_min_bps=10.0,
+        significant_multiplier=0.0, significant_min_bps=3.0, continuation_window_ms=5_000,
+        impulse_pullback_fraction=0.0, pullback_fraction=0.1,
+        strong_multiplier=0.0, strong_min_bps=10.0,
         max_duration_ms=20_000, reversal_fraction=0.5,
         neutral_horizon_ms=2_000, neutral_cooldown_ms=1_000, neutral_spacing_ms=2_000,
     )
@@ -62,12 +63,13 @@ def test_up_is_a_sharp_move_that_then_continues_to_a_significant_distance():
     events, samples, ts, c = run(UP_MOVE)
     (e,) = moves(events)
     assert e.label == UP and e.strength == LI.SMALL
-    assert e.movement_start_ts == e.origin_ts == T0 + 5_000  # the last moment of rest
+    assert e.movement_start_ts == e.origin_ts == T0 + 5_000  # rolling local reference
     assert e.onset_ts == T0 + 5_200  # first update at or beyond 1 bps
     assert e.sharp_ts == T0 + 5_400  # 3 bps, 0.4 s after the start: within the 1 s window
     assert e.confirmation_ts == T0 + 6_600  # 6 bps: the continuation
     assert e.movement_start_ts < e.onset_ts <= e.sharp_ts < e.confirmation_ts <= e.peak_ts
-    assert (e.onset_bps, e.sharp_bps, e.confirm_bps) == (1.0, 3.0, 6.0)
+    assert (e.onset_bps, e.sharp_bps) == (1.0, 3.0)
+    assert e.confirm_bps >= e.sharp_bps + c.significant_min_bps
     assert 7.9 < e.peak_bps < 8.1
     # the decision ends before the move starts
     up = [s for s in samples if s.label == UP]
@@ -121,9 +123,45 @@ def test_a_failed_breakout_giving_its_move_back_is_not_a_down_movement():
     # up 5 bps (short of 6), then back to just under where it started: a fall big enough to
     # qualify by itself, but it only undoes the breakout, so it is suppressed, not labelled
     events, samples, _, _ = run([(0, 0), (300, 5), (1_000, -1.5), (6_000, -1.5)])
-    assert [(e.label, e.outcome) for e in events] == [
-        (UP, LI.FALSE_BREAKOUT), (DOWN, LI.OVERLAP_SUPPRESSED)]
+    # The downward snap-back happens inside the strict impulse phase and is rejected as
+    # an impulse, rather than being promoted to a separate DOWN movement.
+    assert all(e.outcome != LI.MOVEMENT for e in events)
+    assert UP not in {s.label for s in samples} and DOWN not in {s.label for s in samples}
     assert {s.label for s in samples} <= {NEUTRAL}
+
+
+# ------------------------------------------------------------------ impulse cleanliness and trend independence
+
+
+def test_a_pullback_during_the_sharp_impulse_invalidates_the_candidate():
+    # Price advances, retraces before the sharp threshold is completed, then recovers.
+    # The later recovery must not hide the pullback inside the impulse phase.
+    wp = [(0, 0), (300, 2.0), (500, 1.8), (1_000, 4.0), (2_500, 8.0), (4_000, 8.0)]
+    events, samples, _, _ = run(wp)
+    assert not moves(events)
+    assert UP not in {s.label for s in samples}
+
+
+def test_configured_tiny_impulse_pullback_can_be_tolerated():
+    # A 0.05 bps retracement is rejected at the strict default (0), but can be allowed
+    # explicitly as 5% of the 3 bps sharp threshold.
+    wp = [(0, 0), (200, 2.0), (400, 1.95), (600, 4.0), (2_500, 8.0), (5_000, 8.0)]
+    assert not moves(run(wp)[0])
+    assert len(moves(run(wp, impulse_pullback_fraction=0.05)[0])) == 1
+
+
+def test_impulses_are_detected_inside_an_existing_uptrend_not_only_at_reversals():
+    # The market is already rising before the sharp acceleration begins. No trend reversal
+    # or fresh market bottom is required for the later UP impulse to qualify.
+    wp = [(0, 0), (4_000, 4), (4_500, 8), (6_500, 12), (9_000, 12)]
+    events, _, _, _ = run(wp)
+    assert any(e.outcome == LI.MOVEMENT and e.label == UP for e in events)
+
+
+def test_impulses_are_detected_inside_an_existing_downtrend_not_only_at_reversals():
+    wp = [(0, 0), (4_000, -4), (4_500, -8), (6_500, -12), (9_000, -12)]
+    events, _, _, _ = run(wp)
+    assert any(e.outcome == LI.MOVEMENT and e.label == DOWN for e in events)
 
 
 # ------------------------------------------------------------------ continuation
@@ -151,20 +189,30 @@ def test_the_continuation_time_limit_is_adjustable():
     assert moves(run(slow_after, continuation_window_ms=2_000)[0]) == []
 
 
+def test_a_large_move_during_the_impulse_does_not_replace_post_impulse_continuation():
+    # The impulse itself already exceeds the old total-distance target, but price never
+    # extends farther after the sharp phase. It must not be labelled as a movement.
+    t = np.arange(0, 20_001, 100)
+    bps = np.where(t >= 5_500, 8.0, 0.0)  # one abrupt jump, then a completely flat path
+    ts = T0 + t
+    mid = BASE * (1 + bps / 1e4)
+    events, samples = LI.label_segment(ts, np.zeros(len(ts)), ts, mid, int(ts[0]), int(ts[-1]), cfg())
+    assert events and all(e.outcome != LI.MOVEMENT for e in events)
+    assert UP not in {s.label for s in samples}
+
+
 # ------------------------------------------------------------------ the pullback
 
 
 def test_a_small_pullback_on_the_way_is_allowed_a_large_one_is_not():
-    # sharp to 4 bps, give back 0.7 (below 30% of 3 bps = 0.9), carry on to 8
-    ok = [(0, 0), (500, 4), (900, 3.3), (3_000, 8), (5_000, 8)]
-    # same, but give back 1.3 (above 0.9)
-    bad = [(0, 0), (500, 4), (900, 2.7), (3_000, 8), (5_000, 8)]
+    # Sharp impulse reaches 4 bps, then continuation extends beyond the impulse peak.
+    # The allowed continuation give-back is 10% of 3 bps = 0.3 bps.
+    ok = [(0, 0), (500, 4), (900, 3.8), (3_000, 8), (5_000, 8)]
+    bad = [(0, 0), (500, 4), (900, 3.6), (3_000, 8), (5_000, 8)]
     assert [e.outcome for e in run(ok)[0]][:1] == [LI.MOVEMENT]
     assert moves(run(bad)[0]) == []
     assert LI.FALSE_BREAKOUT in {e.outcome for e in run(bad)[0]}
-    # the allowance is the setting: 50% of the sharp distance accepts the second one
-    assert len(moves(run(bad, pullback_fraction=0.5)[0])) == 1
-    assert moves(run(ok, pullback_fraction=0.1)[0]) == []  # 10% (0.3 bps) refuses the first
+    assert len(moves(run(bad, pullback_fraction=0.2)[0])) == 1
 
 
 # ------------------------------------------------------------------ small vs strong
@@ -290,10 +338,12 @@ def test_event_times_are_always_in_order_whatever_the_path():
         ev, _ = LI.label_segment(ts, np.zeros(len(ts)), ts, mid, int(ts[0]), int(ts[-1]), cfg())
         assert ev
         for e in ev:
-            assert e.origin_ts <= e.onset_ts <= e.sharp_ts <= e.confirmation_ts <= e.peak_ts
+            assert e.origin_ts <= e.onset_ts <= e.sharp_ts <= e.confirmation_ts
+            assert e.peak_ts <= e.end_ts
             assert e.sharp_ts - e.origin_ts <= cfg().sharp_window_ms  # the sharp move was fast
             if e.outcome == LI.MOVEMENT:
-                assert e.confirmation_ts > e.sharp_ts or e.confirm_bps <= e.sharp_bps
+                assert e.confirmation_ts <= e.peak_ts
+                assert e.confirmation_ts > e.sharp_ts
                 assert e.confirmation_ts - e.sharp_ts <= cfg().continuation_window_ms
                 assert e.peak_bps >= e.confirm_bps - 1e-9
 
@@ -302,8 +352,8 @@ def test_event_times_are_always_in_order_whatever_the_path():
 
 
 def test_distances_change_the_result_without_touching_source():
-    assert len(moves(run(UP_MOVE, significant_min_bps=6.0)[0])) == 1
-    assert moves(run(UP_MOVE, significant_min_bps=9.0, strong_min_bps=12.0)[0]) == []
+    assert len(moves(run(UP_MOVE, significant_min_bps=3.0)[0])) == 1
+    assert moves(run(UP_MOVE, significant_min_bps=5.0, strong_min_bps=12.0)[0]) == []
     assert len(moves(run(UP_MOVE, sharp_min_bps=3.0)[0])) == 1
     assert moves(run(UP_MOVE, sharp_min_bps=5.5, significant_min_bps=6.0)[0]) == []  # 5.5 takes > 1 s
     quiet_ts = T0 + 100 * np.arange(3_000)
@@ -333,13 +383,14 @@ def test_volatility_adjustment_raises_the_distances_in_a_noisy_market():
 
 def test_cost_floor_raises_the_significant_distance():
     c = cfg(cost_multiple=1.0, round_trip_fee_bps=6.0)
-    assert LI.thresholds(c, 0.0, 2.0) == (1.0, 3.0, 8.0, 10.0)
-    assert LI.thresholds(cfg(), 0.0, 2.0) == (1.0, 3.0, 6.0, 10.0)
+    assert LI.thresholds(c, 0.0, 2.0) == (1.0, 3.0, 8.0, 11.0)
+    assert LI.thresholds(cfg(), 0.0, 2.0) == (1.0, 3.0, 3.0, 10.0)
 
 
 def test_config_rejects_inconsistent_values_and_overrides_are_typed():
-    for bad in (["sharp_min_bps=0.2"], ["significant_min_bps=1.5"], ["strong_min_bps=3"],
-                ["max_duration_ms=5000"], ["pullback_fraction=1.5"], ["reversal_fraction=0"],
+    for bad in (["sharp_min_bps=0.2"], ["strong_min_bps=3"],
+                ["max_duration_ms=5000"], ["pullback_fraction=1.5"],
+                ["impulse_pullback_fraction=1.5"], ["reversal_fraction=0"],
                 ["sharp_window_ms=0"], ["onset_lead_ms=0"], ["nonsense=1"], ["onset_min_bps"],
                 ["confirm_min_bps=4"]):  # a parameter of the previous version no longer exists
         with pytest.raises(ConfigError):
@@ -354,7 +405,7 @@ def test_config_rejects_inconsistent_values_and_overrides_are_typed():
 
 
 def test_start_reference_decides_whether_the_onset_threshold_sets_the_start():
-    (o,) = moves(run(UP_MOVE)[0])  # default: the origin, the last moment of rest
+    (o,) = moves(run(UP_MOVE)[0])  # default: the rolling local reference
     (n,) = moves(run(UP_MOVE, start_reference="onset")[0])
     assert o.movement_start_ts == o.origin_ts == T0 + 5_000
     assert n.origin_ts == o.origin_ts and n.movement_start_ts == n.onset_ts == T0 + 5_200

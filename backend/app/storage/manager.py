@@ -48,6 +48,8 @@ class StorageManager:
         self.dropped_queue_full: Counter[str] = Counter()
         self.discarded_disk: Counter[str] = Counter()
         self.unknown_stream_rows: Counter[str] = Counter()
+        self.ingest_errors: Counter[str] = Counter()
+        self.lost_on_shutdown: Counter[str] = Counter()
         self._unreported_drops: Counter[str] = Counter()
         self._drop_window_start_ns = 0
         self._pending_since_ns = 0  # first row buffered since the last flush
@@ -117,6 +119,8 @@ class StorageManager:
             "dropped_queue_full": dict(self.dropped_queue_full),
             "discarded_disk": dict(self.discarded_disk),
             "unknown_stream_rows": dict(self.unknown_stream_rows),
+            "ingest_errors": dict(self.ingest_errors),
+            "lost_on_shutdown": dict(self.lost_on_shutdown),
             "rows_written": {s: w.rows_written for s, w in self._writers.items()},
             "rows_rejected": {s: w.rows_rejected for s, w in self._writers.items()},
             "files_written": {s: w.files_written for s, w in self._writers.items()},
@@ -150,7 +154,28 @@ class StorageManager:
             full = any(w.should_flush for w in self._writers.values())
             if due or full or (self._stopping and self._queue.empty()):
                 await self._flush()
-        await self._flush()
+        await self._final_flush()
+
+    async def _final_flush(self, attempts: int = 3) -> None:
+        """Last flush at shutdown. A transient disk error gets a few retries; rows that still
+        cannot be written are counted and recorded as a gap, never dropped silently."""
+        for attempt in range(attempts):
+            await self._flush()
+            if not any(w.pending_rows for w in self._writers.values()):
+                return
+            await asyncio.sleep(0.1 * (attempt + 1))
+        lost: Counter[str] = Counter()
+        for stream, w in self._writers.items():
+            n = w.discard_pending()
+            if n:
+                self.lost_on_shutdown[stream] += n
+                lost[f"{stream}:shutdown"] += n
+        if lost:
+            log.error("storage_rows_lost_on_shutdown", lost=dict(lost))
+            try:
+                await asyncio.to_thread(self._write_gap, lost, self._pending_since_ns)
+            except OSError:
+                log.exception("storage_gap_record_failed")
 
     def _ingest(self, items: list[tuple[str, dict]]) -> None:
         for stream, row in items:
@@ -161,7 +186,11 @@ class StorageManager:
                 self.unknown_stream_rows[stream] += 1
                 log.error("storage_unknown_stream", stream=stream)
                 continue
-            writer.add(row)
+            try:
+                writer.add(row)
+            except Exception:  # noqa: BLE001 - one bad row must never kill the writer task
+                self.ingest_errors[stream] += 1
+                log.exception("storage_ingest_failed", stream=stream)
 
     async def _flush(self) -> None:
         t0 = time.perf_counter()

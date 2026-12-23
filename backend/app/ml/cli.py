@@ -27,6 +27,7 @@ from app.ml.incremental import (
     validate_export,
 )
 from app.ml.pipeline import (
+    InsufficientDataError,
     build_from_runs,
     impulse_label_run,
     label_run,
@@ -118,9 +119,16 @@ def cmd_inspect(a) -> int:
 
 def cmd_validate_raw(a) -> int:
     raw = Path(a.data_dir) / "raw"
-    emit([insp.validate_raw(raw, s.upper(), parse_time(a.start), parse_time(a.end))
-          for s in a.symbols])
-    return 0
+    results = [insp.validate_raw(raw, s.upper(), parse_time(a.start), parse_time(a.end))
+               for s in a.symbols]
+    emit(results)
+    return 0 if all(r["ok"] for r in results) else 1
+
+
+def cmd_validate_features(a) -> int:
+    reports = [insp.feature_null_report(Path(a.data_dir) / "ml", r) for r in a.runs]
+    emit(reports)
+    return 0 if all(r["ok"] for r in reports) else 1
 
 
 def cmd_runs(a) -> int:
@@ -156,8 +164,12 @@ def cmd_build(a) -> int:
     _low_priority()
     _, lcfg, dcfg = load_configs(Path(a.config) if a.config else None)
     icfg = _impulse_config(a)
-    m = build_from_runs(Path(a.data_dir) / "ml", a.runs, lcfg, dcfg, a.force, log_progress,
-                        impulse_cfg=icfg)
+    try:
+        m = build_from_runs(Path(a.data_dir) / "ml", a.runs, lcfg, dcfg, a.force, log_progress,
+                            impulse_cfg=icfg)
+    except InsufficientDataError as exc:
+        print(f"build failed: {exc}", file=sys.stderr)
+        return 1
     emit({k: m[k] for k in ("dataset_id", "label_method", "symbols", "input_size",
                             "sequence_length", "rows", "samples", "label_counts", "rejections",
                             "split_boundaries", "warnings")})
@@ -263,6 +275,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--speed", type=float, help="pace at N x real time (default: maximum)")
     s.add_argument("--force", action="store_true", help="discard and recompute this run")
     s.add_argument("--no-resume", action="store_true", help="ignore a checkpoint")
+    s = add("validate-features", cmd_validate_features,
+            "audit stored feature partitions for unexplained missing values")
+    s.add_argument("--runs", nargs="+", required=True)
     add("runs", cmd_runs, "list replay runs")
     def label_method(s) -> None:
         s.add_argument("--method", choices=("first_passage", "impulse_onset"),

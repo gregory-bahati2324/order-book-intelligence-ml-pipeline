@@ -6,7 +6,7 @@ const base: ImpulseConfig = {
   vol_method: 'realized', vol_lookback_ms: 60000, vol_sample_ms: 1000, vol_horizon_ms: 0,
   start_reference: 'origin', onset_multiplier: 0.5, onset_min_bps: 0.5,
   sharp_multiplier: 1.5, sharp_min_bps: 2, sharp_window_ms: 1000,
-  significant_multiplier: 3, significant_min_bps: 4, continuation_window_ms: 10000, pullback_fraction: 0.3,
+  significant_multiplier: 3, significant_min_bps: 4, continuation_window_ms: 10000, impulse_pullback_fraction: 0, pullback_fraction: 0.1,
   round_trip_fee_bps: 10, cost_multiple: 0, max_duration_ms: 20000, reversal_fraction: 0.5,
   strong_multiplier: 5, strong_min_bps: 8,
   onset_lead_ms: 100, event_samples: 1, event_sample_spacing_ms: 500,
@@ -38,10 +38,10 @@ describe('validate', () => {
   it('accepts the defaults and mirrors the server rules', () => {
     expect(validate(base)).toBeNull()
     expect(validate({ ...base, sharp_multiplier: 0.2 })).toMatch(/sharp distance/)
-    expect(validate({ ...base, significant_min_bps: 1 })).toMatch(/significant distance/)
     expect(validate({ ...base, strong_min_bps: 3 })).toMatch(/strong distance/)
     expect(validate({ ...base, max_duration_ms: 5000 })).toMatch(/maximum duration/)
-    expect(validate({ ...base, pullback_fraction: 1 })).toMatch(/pullback/)
+    expect(validate({ ...base, impulse_pullback_fraction: 1 })).toMatch(/impulse pullback/)
+    expect(validate({ ...base, pullback_fraction: 1 })).toMatch(/continuation pullback/)
     expect(validate({ ...base, reversal_fraction: 0 })).toMatch(/reversal/)
     expect(validate({ ...base, sharp_window_ms: 0 })).toMatch(/time limits/)
     expect(validate({ ...base, onset_lead_ms: 0 })).toMatch(/Lead/)

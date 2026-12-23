@@ -329,9 +329,12 @@ class ReplayEngine:
             self._close("missing_trades", previous)
             return
         if self._seg is not None:
+            self.stats["trades_applied"] += 1
             self._seg.engine.on_trade(
                 t.trade_time_ms, t.price, t.quantity, t.aggressor is Side.BUY
             )
+        else:
+            self.stats["trades_without_book"] += 1  # arrived while no segment was open
 
     # ---------------------------------------------------------------------- time
 
@@ -397,7 +400,12 @@ class ReplayEngine:
                 seg.best_bid,
                 seg.best_ask,
                 f["spread_bps"],
-                t - seg.start_ms >= self.cfg.warmup_ms and t >= seg.ready_ms,
+                # warm = every feature can be measured: the configured warm-up has elapsed,
+                # the live system could have held this book, AND this segment's engine has
+                # enough trade history for the absorption/sweep baseline.
+                t - seg.start_ms >= self.cfg.warmup_ms
+                and t >= seg.ready_ms
+                and seg.engine.baseline_ready(t),
                 ",".join(flags),
                 values,
             )

@@ -62,6 +62,10 @@ class PipelineError(RuntimeError):
     pass
 
 
+class InsufficientDataError(PipelineError):
+    """The inputs cannot produce a usable dataset; the message says why."""
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
@@ -105,8 +109,13 @@ def replay_symbol(
     should_stop: Callable[[], bool] = lambda: False,
     tail_ms: int = 60_000,
     context_floor_ms: int | None = None,
+    allow_no_trades: bool = False,
 ) -> dict:
     """Replay captured data and persist features, mid path and segments.
+
+    A capture without any aggregate-trade file is refused (``PipelineError``) unless
+    ``allow_no_trades``: absorption, sweep, delta and flow features cannot be measured
+    without trades, so every row would be unusable and the run would only look successful.
 
     ``context_floor_ms`` (optional; used by the incremental preparation): never read raw hours
     before this time as warm-up context. Without it the replay starts at the last baseline
@@ -138,6 +147,13 @@ def replay_symbol(
     hours = source.hours(first_hour, stop_at)
     if not hours:
         raise PipelineError(f"{symbol}: no depth or trade data in the requested range")
+    if not allow_no_trades and not source.files("trades"):
+        raise PipelineError(
+            f"{symbol}: the capture under {raw} has depth data but NO aggregate-trade files "
+            "(no trades/ directory). Trade-dependent features (absorption, sweep, delta, flow) "
+            "cannot be computed. Recapture with the aggTrade stream on the /market route "
+            "(see docs/ml/DATA_QUALITY.md) and check `python -m app.ml validate-raw`."
+        )
     baselines = [
         b for b in all_baselines
         if (first_hour is None or b.recv_time_ns // 1_000_000 >= first_hour)
@@ -251,8 +267,15 @@ def replay_symbol(
         record_failure(ml, {"run_id": run_id, "symbol": symbol, "error": repr(exc)})
         _write_json(manifest_path, {**manifest, "status": "failed", "error": repr(exc)})
         raise
+    warnings = []
+    if engine.stats["depth_events_applied"] and not engine.stats["trades_applied"]:
+        warnings.append(
+            "no aggregate trade reached any segment's feature engine "
+            f"(raw trades seen: {engine.stats['trades']}); trade-dependent features are "
+            "unavailable for the whole run"
+        )
     manifest.update(
-        status="complete", hours_done=len(hours), stats=dict(engine.stats),
+        status="complete", hours_done=len(hours), stats=dict(engine.stats), warnings=warnings,
         output_digest=digest, storage_gap_records=len(gaps),
         analytics_gap_records=sum(1 for g in gaps if g.get("source") == "analytics"),
         exclusion_windows=len(exclusions),
@@ -682,7 +705,38 @@ def build_from_runs(
         "label_config_id": label_config_id,
         "label_method": LI.METHOD if impulse_cfg is not None else "first_passage",
     }
-    return build_dataset(
+    dataset = build_dataset(
         segments(), specs_from_manifest(manifests[0]), manifests[0]["config"]["cadence_ms"],
         build_cfg, cfg, ml_root / "sequences" / dataset_id, provenance, force,
     )
+    if dataset["samples"]["train"] == 0:
+        raise InsufficientDataError(explain_empty_dataset(dataset, manifests))
+    return dataset
+
+
+def explain_empty_dataset(dataset: dict, manifests: list[dict]) -> str:
+    """Why a dataset has no training samples, in terms the operator can act on."""
+    parts = [
+        f"dataset {dataset['dataset_id']} has no training samples "
+        f"(train/val/test = {dataset['samples']['train']}/{dataset['samples']['val']}/"
+        f"{dataset['samples']['test']}; {dataset['rows']} observations, "
+        f"{dataset.get('warm_rows', 0)} warm)."
+    ]
+    for m in manifests:
+        st = m.get("stats") or {}
+        if st.get("depth_events_applied") and not st.get("trades_applied"):
+            parts.append(
+                f"Run {m['run_id']} ({m['symbol']}): {st.get('depth_events_applied', 0)} depth "
+                f"events were applied but 0 trades reached the feature engine "
+                f"(raw trades seen: {st.get('trades', 0)}). Trade-dependent features are "
+                "unavailable; fix the capture (aggTrade on the /market route) and replay again."
+            )
+    missing = {k: v for k, v in dataset["missing_feature_fraction"].items() if v}
+    required = {s["name"] for s in dataset["features"] if s["missing"] == "required"}
+    blocking = sorted(k for k, v in missing.items() if k in required and v >= 0.99)
+    if blocking:
+        parts.append("Required features unavailable in >=99% of warm rows: " + ", ".join(blocking))
+    top = sorted(dataset["rejections"].items(), key=lambda kv: -kv[1])[:4]
+    if top:
+        parts.append("Top rejection reasons: " + ", ".join(f"{k}={v}" for k, v in top))
+    return " ".join(parts)

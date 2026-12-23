@@ -87,7 +87,68 @@ def validate_raw(
         elif max(p for p, _ in s.bids) >= min(p for p, _ in s.asks):
             c["baselines_crossed"] += 1
     gaps = read_gap_records(raw_root)
-    return {"symbol": symbol, "counts": dict(c), "storage_gap_records": len(gaps)}
+    problems = []
+    if not c["depth_events"]:
+        problems.append("no depth events captured in the requested range")
+    if c["depth_events"] and not c["trades"]:
+        problems.append(
+            "depth events exist but NO aggregate trades: the aggTrade stream was not captured "
+            "(Binance USD-M serves @aggTrade on the /market route); trade features cannot be built"
+        )
+    if c["depth_events"] and not c["baselines"]:
+        problems.append("no order-book baselines: the book cannot be reconstructed")
+    for key in ("depth_invalid_values", "baselines_empty", "baselines_crossed",
+                "trade_invalid_values"):
+        if c[key]:
+            problems.append(f"{key}={c[key]}")
+    return {
+        "symbol": symbol, "counts": dict(c), "storage_gap_records": len(gaps),
+        "ok": not problems, "problems": problems,
+    }
+
+
+def feature_null_report(ml_root: Path, run_id: str) -> dict:
+    """Null audit of the stored feature partitions of one replay run.
+
+    Counts, per feature, the nulls among WARM rows (where every feature is due). Required
+    features must have none; a null there means a measurement that should exist is missing.
+    Nulls in non-warm rows are expected (warm-up) and reported separately, never filled.
+    """
+    import pyarrow.parquet as pq
+
+    from app.ml.feature_schema import REQ
+    from app.ml.pipeline import PipelineError, load_manifest, specs_from_manifest
+    from app.ml.store import run_dir
+
+    manifest = load_manifest(ml_root, run_id)
+    if manifest["status"] != "complete":
+        raise PipelineError(f"run {run_id} is {manifest['status']}, not complete")
+    specs = specs_from_manifest(manifest)
+    base = run_dir(Path(ml_root), "features", manifest["exchange"], manifest["symbol"], run_id)
+    cols = ["warm"] + [f"f_{s.name}" for s in specs]
+    warm_rows = cold_rows = 0
+    nulls_warm: Counter = Counter()
+    nulls_cold: Counter = Counter()
+    for f in sorted(base.rglob("part.parquet")):
+        t = pq.ParquetFile(f).read(columns=cols).to_pydict()
+        warm = t["warm"]
+        warm_rows += sum(warm)
+        cold_rows += len(warm) - sum(warm)
+        for s in specs:
+            for w, v in zip(warm, t[f"f_{s.name}"], strict=True):
+                if v is None:
+                    (nulls_warm if w else nulls_cold)[s.name] += 1
+    required = {s.name for s in specs if s.missing == REQ}
+    bad = sorted(n for n in required if nulls_warm[n])
+    problems = [f"required feature {n}: {nulls_warm[n]} null warm rows" for n in bad]
+    if not warm_rows:
+        problems.append("no warm rows: nothing is usable for training (are trades present?)")
+    return {
+        "run_id": run_id, "symbol": manifest["symbol"], "warm_rows": warm_rows,
+        "non_warm_rows": cold_rows, "ok": not problems, "problems": problems,
+        "null_warm_rows": dict(nulls_warm), "null_non_warm_rows": dict(nulls_cold),
+        "run_warnings": manifest.get("warnings", []),
+    }
 
 
 def _jsonl(path: Path) -> list[dict]:

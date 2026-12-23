@@ -58,6 +58,7 @@ from app.ml.config import (
 from app.ml.dataset import SPLITS, SegmentData, normalize, transform, validate_dataset
 from app.ml.feature_schema import EXCLUDED, MASK, FeatureSpec
 from app.ml.pipeline import (
+    InsufficientDataError,
     PipelineError,
     _impulse_labelled_segments,
     _labelled_segments,
@@ -475,7 +476,10 @@ def _build_snapshot(ml, active, label_cfg, dataset_cfg, impulse_cfg) -> tuple[st
     run_ids = [u["run_id"] for u in active]
     before = {p.name for p in (ml / "sequences").glob("*") if p.is_dir()} \
         if (ml / "sequences").exists() else set()
-    m = build_from_runs(ml, run_ids, label_cfg, dataset_cfg, impulse_cfg=impulse_cfg)
+    try:
+        m = build_from_runs(ml, run_ids, label_cfg, dataset_cfg, impulse_cfg=impulse_cfg)
+    except InsufficientDataError as exc:
+        raise IncrementalError(str(exc)) from exc
     built = m["dataset_id"] not in before
     if built:
         problems = validate_dataset(ml / "sequences" / m["dataset_id"])

@@ -148,11 +148,18 @@ class MarketRuntime:
                 issues.append(f"{sym}: order book {sr.sync_state}")
             if not c.runner.connected:
                 issues.append(f"{sym}: exchange websocket disconnected")
+            if not c.trade_runner.connected:
+                issues.append(f"{sym}: aggTrade websocket disconnected")
+            elif c.pipeline.trades_stalled(self.settings.trade_stall_s):
+                issues.append(f"{sym}: depth is flowing but no aggTrade has arrived")
             symbols[sym] = {
                 "sync_state": sr.sync_state,
                 "book_valid": sr.sync_state == "synced",
                 "ws_connected": c.runner.connected,
                 "ws_reconnects": c.runner.reconnects,
+                "trade_ws_connected": c.trade_runner.connected,
+                "trade_ws_reconnects": c.trade_runner.reconnects,
+                "trades": m["trades"],
                 "resyncs": m["resyncs"],
                 "last_update_id": m["last_update_id"],
                 "msg_per_s": round(sr.msg_per_s, 1),
@@ -166,6 +173,10 @@ class MarketRuntime:
             issues.append(f"storage: {storage['disk_status']}")
         if any(storage["dropped_queue_full"].values()):
             issues.append("storage: rows dropped (queue full) since start")
+        if any(storage["discarded_disk"].values()) or any(storage["lost_on_shutdown"].values()):
+            issues.append("storage: rows lost (disk guard or failed flush) since start")
+        if storage["flush_failures"] or storage["ingest_errors"]:
+            issues.append("storage: flush or ingest errors since start (see logs)")
         return {
             "status": "ok" if not issues else "degraded",
             "issues": issues,

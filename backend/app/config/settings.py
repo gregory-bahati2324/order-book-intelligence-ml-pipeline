@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     # current official Binance USD-M Futures documentation before deployment.
     rest_base_url: str = "https://fapi.binance.com"
     ws_base_url: str = "wss://fstream.binance.com"
+    # Binance USD-M routes streams by path: @depth on /public, @aggTrade on /market. The
+    # collector opens one connection per route. Empty strings = unrouted (simulators only).
+    ws_public_path: str = "/public"
+    ws_market_path: str = "/market"
+    # Log an error / report degraded health when depth flows but no trade arrives this long.
+    trade_stall_s: float = 30.0
     snapshot_limit: int = 1000
     depth_speed: str = "100ms"
     ws_queue_max: int = 50_000

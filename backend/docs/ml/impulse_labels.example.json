@@ -13,7 +13,7 @@
     "significant_multiplier": 3.0,
     "significant_min_bps": 4.0,
     "continuation_window_ms": 10000,
-    "pullback_fraction": 0.3,
+    "pullback_fraction": 0.1,
     "round_trip_fee_bps": 10.0,
     "cost_multiple": 0.0,
     "max_duration_ms": 20000,
@@ -25,6 +25,7 @@
     "event_sample_spacing_ms": 500,
     "neutral_horizon_ms": 5000,
     "neutral_cooldown_ms": 3000,
-    "neutral_spacing_ms": 5000
+    "neutral_spacing_ms": 5000,
+    "impulse_pullback_fraction": 0.0
   }
 }

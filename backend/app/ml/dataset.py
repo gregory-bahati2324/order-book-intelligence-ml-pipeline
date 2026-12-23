@@ -215,6 +215,7 @@ def build_dataset(
     rejections: Counter = Counter()
     per_symbol_rej: dict[str, Counter] = {}
     missing = np.zeros(k)
+    warm_total = 0
     row_ts, row_sym, row_seg = [], [], []
     s_end, s_ts, s_sym = [], [], []
     s_lab: dict[int, list] = {h: [] for h in horizons}
@@ -242,6 +243,7 @@ def build_dataset(
             T = transform(seg.X, specs)
             row_ok = seg.warm & ~np.isnan(T[:, required]).any(axis=1)
             missing += np.isnan(T[seg.warm]).sum(axis=0)
+            warm_total += int(seg.warm.sum())
             rej: Counter = Counter()
             ends = window_samples(seg, row_ok, cadence_ms, primary, cfg, rej)
             rejections.update(rej)
@@ -384,7 +386,7 @@ def build_dataset(
         "groups": {g: {"mean": m.tolist(), "std": s.tolist()} for g, (m, s) in stats.items()},
     }
     (tmp / "normalization.json").write_text(json.dumps(norm, indent=1), encoding="utf-8")
-    warm_rows = max(1, total)
+    warm_rows = max(1, warm_total)  # the share of WARM rows (where every feature is due)
     manifest = {
         "dataset_version": DATASET_VERSION,
         "dataset_id": out_dir.name,
@@ -402,6 +404,7 @@ def build_dataset(
         "dataset_config": to_dict(cfg),
         "split_boundaries": bounds,
         "rows": total,
+        "warm_rows": warm_total,
         "samples": {s: counts[s]["samples"] for s in SPLITS},
         "label_counts": counts,
         "rejections": dict(rejections),

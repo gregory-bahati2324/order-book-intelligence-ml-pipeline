@@ -4,6 +4,7 @@ disconnect, reconnect, resync with a fresh baseline, and graceful shutdown."""
 
 import asyncio
 import json
+from urllib.parse import urlparse
 
 from websockets.asyncio.server import serve
 
@@ -17,7 +18,7 @@ from tests.helpers import T0_MS, make_stream, trade_frame, wait_for
 async def start_fake_binance(stream, snapshot_plan, ws_plan):
     """snapshot_plan: frame index used for the Nth REST call.
     ws_plan: (start, stop) frame range sent on the Nth WebSocket connection."""
-    state = {"rest_calls": 0, "ws_conns": 0}
+    state = {"rest_calls": 0, "ws_conns": 0, "trade_conns": 0}
 
     async def http_handler(reader, writer):
         await reader.readuntil(b"\r\n\r\n")
@@ -42,13 +43,18 @@ async def start_fake_binance(stream, snapshot_plan, ws_plan):
         writer.close()
 
     async def ws_handler(ws):
+        if urlparse(ws.request.path).path.startswith("/market"):
+            # aggTrade connection (Binance serves @aggTrade on /market, @depth on /public)
+            state["trade_conns"] += 1
+            for i in range(0, len(stream.frames), 20):
+                await ws.send(trade_frame(i + 1, 100.0, 0.1, i % 40 == 0, T0_MS + i * 100).decode())
+            await asyncio.sleep(30)  # hold the connection open
+            return
         n = state["ws_conns"]
         state["ws_conns"] += 1
         start, stop = ws_plan[min(n, len(ws_plan) - 1)]
         for i in range(start, stop):
             await ws.send(stream.frames[i].decode())
-            if i % 20 == 0:
-                await ws.send(trade_frame(i + 1, 100.0, 0.1, i % 40 == 0, T0_MS + i * 100).decode())
             if i % 10 == 0:
                 await asyncio.sleep(0.005)
         if n < len(ws_plan) - 1:
@@ -97,6 +103,7 @@ async def test_collector_end_to_end_with_disconnect_and_resync(tmp_path):
         assert live.top_asks(30) == stream.truth.top_asks(30)
         assert collector.runner.reconnects >= 1
         assert srv["ws_conns"] == 2 and srv["rest_calls"] == 2
+        await asyncio.sleep(settings.snapshot_interval_s * 2)
     finally:
         collector.request_stop()
         await asyncio.wait_for(run, 10)

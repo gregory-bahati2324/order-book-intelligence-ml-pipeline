@@ -1,4 +1,4 @@
-# Impulse onset labels (method `impulse_onset`, version 2.1.0)
+# Impulse onset labels (method `impulse_onset`, version 2.2.0)
 
 The legacy labels (`LABEL_GENERATION.md`, method `first_passage`, version 1.0.0) ask for every 100 ms
 timestamp: *which barrier is touched first?* That teaches a GRU what happened **after** a timestamp, and
@@ -17,42 +17,44 @@ compared. The legacy code is untouched: its label ids did not change.
 
 A point P (the *origin*) is labelled **UP** when, in this order:
 
-1. **Step 1, sharp.** The price moves away from P, upward, by the *sharp distance* **within the sharp time
-   limit** (`sharp_window_ms`, default 1 s). A slower start is not sharp, however far it eventually goes.
-2. **Step 2, continuation.** From there the move goes on **the same way** until it is the *significant
-   distance* from P, within the *continuation time limit* (`continuation_window_ms`, default 10 s, counted from
-   the sharp move), and **giving back at most the pullback allowed** on the way: `pullback_fraction` (default
-   30%) of the sharp distance, measured from the running high.
+1. **Sharp impulse.** Within `sharp_window_ms`, price moves up by at least the sharp threshold from a
+   recent rolling local low. For DOWN, use a rolling local high. This local reference is only a measuring
+   anchor: the market does **not** need to reverse, form a major bottom/top, or change its larger trend.
+   During this phase, the price may not retrace more than `impulse_pullback_fraction` of the sharp
+   distance (default 0: no pullback).
+2. **Continuation.** Only after the sharp impulse has completed, price must extend by an **additional**
+   continuation distance (`significant_multiplier` × volatility, at least `significant_min_bps`) in the
+   same direction, within `continuation_window_ms`. During this phase, only a small retracement is
+   allowed: `pullback_fraction` of the sharp distance (default 10%). Reaching a total-distance threshold
+   during the impulse itself does not count as continuation.
 
-**DOWN** is the mirror image. If the sharp move goes down first, the label is decided by whether *that* move
-continues; whichever direction moves sharply first and then carries on gives the label.
+**DOWN** is the mirror image. UP and DOWN are scanned independently in every market regime. A sharp
+continuation can occur during an existing uptrend, downtrend, or sideways market; it is not required to
+be a reversal.
 
-If step 2 fails (the move stalls past the time limit, or pulls back more than allowed) the candidate is a
-**false breakout**: not a movement, and not neutral either, so no decision near it is labelled. If the data
-ends before step 2 can be judged it is `incomplete` and also excluded.
+If the impulse violates its pullback limit before completing, that candidate is discarded and scanning
+restarts from the pullback point. If a completed impulse then stalls past the time limit or pulls back too
+much during continuation, it is a **false breakout**: not a movement, and not neutral either, so no decision
+near it is labelled. If data ends before continuation can be judged, it is `incomplete` and excluded.
 
-All distances are in basis points of P's price. Each is `max(multiplier × sigma, floor)`, where sigma is
-volatility measured only from data **before** P. They never decrease along the chain: onset ≤ sharp ≤
-significant ≤ strong.
+All thresholds are `max(multiplier × sigma, floor)`, where sigma uses only data before the origin. The
+continuation threshold is an additional distance beyond the peak reached by the sharp impulse.
 
 ### How it is found
 
-For one direction on the mid path of a segment (UP shown):
+For UP, the detector uses the lowest mid in the rolling `sharp_window_ms`; for DOWN, the highest. On
+ties, the latest reference wins. This rolling local reference is not a trend filter or reversal detector.
 
-* The origin is the lowest mid of the last `sharp_window_ms` (the latest one on ties): the last moment the
-  price was at rest before it left. `origin_ts` is its time. Because the origin is searched only in that
-  window, the sharp distance is by construction covered within the sharp time limit.
-* `onset_ts`: first update at which the price is one *onset distance* from the origin.
-* `sharp_ts`: first update at which it is one *sharp distance* from the origin.
-* `confirmation_ts`: first update at which it is the *significant distance* from the origin, with the time
-  and pullback conditions of step 2 satisfied. This is when the movement is confirmed. For candidates that
-  were not confirmed the confirmation fields repeat the sharp crossing: nothing was confirmed.
-* `movement_start_ts` is the origin (`start_reference = "origin"`, default and strictest: the model input ends
-  before the price has left at all) or the onset crossing (`"onset"`: then the onset distance decides when
-  the movement starts).
-* After confirmation the movement is followed until the price gives back `reversal_fraction` of its gain, or
-  `max_duration_ms` after the origin, or the end of the segment. The largest gain is `peak_bps` at `peak_ts`.
-  `strength` is **strong** if `peak_bps` reached the strong distance, otherwise **small**.
+* `onset_ts`: first update at which price is one onset distance from the local reference.
+* `sharp_ts`: first update at which it reaches the sharp distance. The path from origin through this point
+  is checked against `impulse_pullback_fraction`.
+* `confirmation_ts`: first update, after `sharp_ts`, at which price has extended by the required
+  additional continuation distance from the impulse peak, while respecting the continuation pullback
+  limit. `confirm_bps` records the cumulative move from the original reference at confirmation.
+* `movement_start_ts` is the local reference (`start_reference = "origin"`, default) or the onset
+  crossing (`"onset"`). Positive training decisions end strictly before this time.
+* After confirmation, the movement is followed for peak/strength metadata until the configured reversal
+  fraction is given back, the maximum duration is reached, or the segment ends.
 
 ### Overlaps
 
@@ -107,25 +109,27 @@ Defaults are research starting points, **not validated on real markets**.
 | `vol_sample_ms` | 1000 | ms | Sampling step of the realized estimator / bar length for atr |
 | `vol_horizon_ms` | 0 | ms | Time scale sigma is quoted for. 0 uses `sharp_window_ms` |
 | **Onset** | | | |
-| `start_reference` | `origin` | | `origin` or `onset`: whether `movement_start_ts` is the last moment of rest or the onset crossing |
+| `start_reference` | `origin` | | `origin` or `onset`: whether `movement_start_ts` is the rolling local reference or onset crossing |
 | `onset_multiplier` | 0.5 | × sigma | Distance from the origin that counts as the first departure (`onset_ts`) |
 | `onset_min_bps` | 0.5 | bps | Floor of the onset distance in quiet markets |
 | **Step 1: sharp move** | | | |
 | `sharp_multiplier` | 1.5 | × sigma | Distance that must be covered fast. Raise it to demand sharper moves |
 | `sharp_min_bps` | 2.0 | bps | Floor of the sharp distance. Keeps tiny jumps out |
 | `sharp_window_ms` | 1000 | ms | The sharp distance must be covered within this time of the origin. Also the window the origin is searched in |
+| `impulse_pullback_fraction` | 0.0 | fraction | Maximum give-back from the running high/low while the sharp impulse is forming. 0 means no pullback is accepted during the impulse |
 | **Step 2: continuation** | | | |
-| `significant_multiplier` | 3.0 | × sigma | Distance the move must carry on to. The main control of how many UP/DOWN movements there are |
-| `significant_min_bps` | 4.0 | bps | Floor of the significant distance |
-| `continuation_window_ms` | 10000 | ms | Time allowed, counted from the sharp move, to reach the significant distance. Otherwise the move stalled |
-| `pullback_fraction` | 0.3 | fraction | Give-back allowed on the way, as a share of the sharp distance, from the running high. More than this is a false breakout. 0 allows none |
-| `cost_multiple` | 0.0 | × (fee + spread) | If above 0, the significant distance is at least this multiple of fee plus spread. 0 disables |
+| `significant_multiplier` | 3.0 | × sigma | Additional same-direction distance required AFTER the sharp impulse peak. This is not measured from the original reference |
+| `significant_min_bps` | 4.0 | bps | Minimum additional continuation distance after the impulse |
+
+| `continuation_window_ms` | 10000 | ms | Time allowed after the sharp move to achieve the additional continuation distance |
+| `pullback_fraction` | 0.1 | fraction | Give-back allowed during continuation, as a share of the sharp distance. More than this is a false breakout. 0 allows none |
+| `cost_multiple` | 0.0 | × (fee + spread) | If above 0, the additional continuation distance is at least this multiple of fee plus spread. 0 disables |
 | `round_trip_fee_bps` | 10.0 | bps | Fee assumption for the cost floor. No effect while `cost_multiple` is 0 |
 | **Follow-through and strength** | | | |
 | `max_duration_ms` | 20000 | ms | A confirmed movement is followed at most this long after its origin. Must be ≥ `sharp_window_ms + continuation_window_ms` |
 | `reversal_fraction` | 0.5 | fraction | After confirmation the movement ends when this share of its gain is given back. Higher keeps trends with deep pullbacks whole |
-| `strong_multiplier` | 5.0 | × sigma | Peak distance that makes a movement `strong` (metadata only). Not smaller than the significant distance |
-| `strong_min_bps` | 8.0 | bps | Floor of the strong distance |
+| `strong_multiplier` | 5.0 | × sigma | Total peak distance from the origin that makes a movement `strong` (metadata only) |
+| `strong_min_bps` | 8.0 | bps | Floor of the total peak distance used for strong metadata |
 | **Movement samples** | | | |
 | `onset_lead_ms` | 100 | ms | Decisions are at least this long before `movement_start_ts` (≥ 1) |
 | `event_samples` | 1 | count | Decisions per movement, stepping back from the first |
@@ -135,32 +139,26 @@ Defaults are research starting points, **not validated on real markets**.
 | `neutral_cooldown_ms` | 3000 | ms | No neutral decisions this soon after a candidate ends |
 | `neutral_spacing_ms` | 5000 | ms | Minimum time between neutral decisions. Larger = fewer, more independent neutrals |
 
-Consistency rules: onset ≤ sharp ≤ significant ≤ strong (multiplier and floor each); the two time limits are
-positive and `max_duration_ms ≥ sharp_window_ms + continuation_window_ms`; `0 ≤ pullback_fraction < 1`;
+Consistency rules: onset ≤ sharp (multiplier and floor); the computed total strong threshold is at
+least the sharp threshold plus the additional continuation threshold; the two time limits are positive and
+`max_duration_ms ≥ sharp_window_ms + continuation_window_ms`;
+`0 ≤ impulse_pullback_fraction < 1`, `0 ≤ pullback_fraction < 1`,
 `0 < reversal_fraction < 1`; `onset_lead_ms`, `event_samples`, `event_sample_spacing_ms` ≥ 1.
 
 ### Choosing values (read before training)
 
-* The two-step rule is selective. On a **synthetic** random walk with clustered volatility (5.6 h; there is no
-  momentum in it, so every rate below is chance and says nothing about a real market), most sharp moves do not
-  carry on:
-
-  | sharp × σ | significant × σ | pullback | movements / h | failed sharp moves / h | NEUTRAL decisions / h |
-  |---|---|---|---|---|---|
-  | 1.5 (default) | 3.0 (default) | 0.3 | 78 | 483 | 291 |
-  | 1.5 | 3.0 | 0.5 | 104 | 371 | 282 |
-  | 1.0 | 2.5 | 0.3 | 96 | 671 | 288 |
-  | 2.0 | 4.0 | 0.3 | 43 | 308 | 339 |
-  | 1.5 | 4.0 | 0.3 | 37 | 577 | 293 |
-
+* The stricter two-phase rule is expected to produce fewer positive labels than first-passage labeling.
+  Measure the actual UP/DOWN/NEUTRAL distribution on your own replay data with the label explorer; do not
+  reuse label-count estimates from earlier algorithm versions.
   Check the class balance in the explorer's comparison table on your own data. NEUTRAL can outnumber UP/DOWN
   several times over; raise `neutral_spacing_ms` or use class weights if that hurts training.
-* `pullback_fraction` and the two time limits decide how "clean" a continuation must be. Looser values accept
-  more movements and more noise.
+* `impulse_pullback_fraction` controls retracement during the sharp impulse (default zero).
+  `pullback_fraction` controls retracement only after the impulse (default 10%). The two time limits
+  decide how quickly each phase must happen.
 * NEUTRAL is scarce in volatile markets by design: it needs a quiet stretch of `neutral_horizon_ms` +
   `neutral_cooldown_ms`.
-* UP/DOWN here means "a sharp move that carried on for an unusually large distance given recent volatility",
-  **not** "profitable". Set `cost_multiple` and your own fee for a cost floor. Labels use mid-price.
+* UP/DOWN here means "a sharp impulse followed by additional same-direction continuation", **not**
+  "profitable". The impulse can occur anywhere in a trend; reversal is not required. Set `cost_multiple` and your own fee for a cost floor. Labels use mid-price.
 * Do not tune distances to flatter validation accuracy; choose them from the training period only.
 
 ## Using it
@@ -197,4 +195,4 @@ candidate: `outcome` ∈ movement, false_breakout, overlap_suppressed, incomplet
   training rather than risk a wrong label.
 * The comparison preview reads no spread, so with `cost_multiple > 0` it uses the fee only.
 * One decision time can carry one label; of two movements competing for it the earlier wins.
-* The rule needs a sharp *first* move: a steady trend that never accelerates is not labelled, by design.
+* A sharp acceleration is required, but it can happen during an existing uptrend, downtrend, or sideways market. The rolling local reference is not a reversal detector. A steady trend that never accelerates is not labelled, by design.

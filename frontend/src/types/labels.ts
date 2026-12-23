@@ -117,6 +117,7 @@ export interface ImpulseConfig {
   significant_multiplier: number
   significant_min_bps: number
   continuation_window_ms: number
+  impulse_pullback_fraction: number
   pullback_fraction: number
   round_trip_fee_bps: number
   cost_multiple: number
@@ -159,12 +160,12 @@ export interface ImpulseEvent {
   label_name: 'UP' | 'DOWN'
   outcome: Outcome
   movement_start_ts: number
-  /** Last moment of rest. Equals movement_start_ts unless start_reference is "onset". */
+  /** Rolling local low/high reference. movement_start_ts may instead use the onset crossing. */
   origin_ts: number
   onset_ts: number
   /** The sharp distance was covered (the first step). */
   sharp_ts: number
-  /** The significant distance was reached (the second step): the movement is confirmed.
+  /** Additional continuation after the sharp impulse was reached: the movement is confirmed.
    *  For candidates that were not confirmed this repeats sharp_ts. */
   confirmation_ts: number
   peak_ts: number
@@ -177,7 +178,7 @@ export interface ImpulseEvent {
   sigma_bps: number
   onset_bps: number
   sharp_bps: number
-  /** The significant distance. */
+  /** Cumulative move from the origin at continuation confirmation. */
   confirm_bps: number
   strong_bps: number
   peak_bps: number

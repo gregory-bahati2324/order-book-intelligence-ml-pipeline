@@ -6,20 +6,26 @@ are found on the price path first; training samples are derived from them afterw
 
 A point (the *origin*) starts an UP movement (DOWN is the mirror image) when, in order:
 
-1. **Sharp.**  The price first moves away from the origin, upward, by ``sharp_bps`` *within*
-   ``sharp_window_ms``. The origin is the lowest mid of the last ``sharp_window_ms`` (the
-   latest one on ties): the last moment the price was at rest before it left.
-2. **Continuation.**  From there the move goes on the same way until it is ``significant_bps``
-   from the origin, within ``continuation_window_ms`` of the sharp crossing, giving back no
-   more than ``pullback_fraction * sharp_bps`` from its running peak on the way.
+1. **Sharp impulse.** The price moves away from a recent local reference by ``sharp_bps``
+   within ``sharp_window_ms``. The reference is the lowest mid in the rolling window for UP
+   (highest for DOWN); this is a local measuring anchor, NOT a requirement for a market-wide
+   reversal or trend change. A pullback during the impulse may not exceed
+   ``impulse_pullback_fraction * sharp_bps`` (zero by default).
+2. **Continuation.** Only after the sharp threshold has been reached, price must extend by an
+   additional ``significant_bps`` in the same direction within ``continuation_window_ms``.
+   During this second phase it may give back at most ``pullback_fraction * sharp_bps`` from its
+   running peak.
 
-Both thresholds are ``max(multiplier * sigma, floor)`` with sigma measured from data before
-the origin. If the second step fails (the move stalls out of time, or pulls back too far) the
-candidate is a *false breakout*: not a movement, and not neutral either.
+Thresholds are ``max(multiplier * sigma, floor)`` with sigma measured from data before the
+origin. UP and DOWN are scanned independently in every market regime: a prior trend or a
+reversal is not required. If the impulse retraces too far before completing, that candidate is
+discarded and scanning restarts from the pullback. If a completed impulse then fails continuation,
+it is a *false breakout*: not a movement, and not neutral either.
 
-Stored times: ``origin_ts`` (last moment of rest), ``onset_ts`` (first ``onset_bps`` of
-departure), ``sharp_ts`` (sharp distance reached), ``confirmation_ts`` (significant distance
-reached = the movement is confirmed), ``peak_ts`` and ``end_ts``. ``movement_start_ts`` is
+Stored times: ``origin_ts`` (rolling local reference), ``onset_ts`` (first ``onset_bps`` of
+departure), ``sharp_ts`` (sharp distance reached), ``confirmation_ts`` (additional continuation
+reached = the movement is confirmed), ``peak_ts`` and ``end_ts``. For a rejected impulse, its
+highest point can precede the eventual sharp-threshold recrossing. ``movement_start_ts`` is
 the origin (default, the strictest: the model input then ends before the price has left at
 all) or the onset crossing (``start_reference="onset"``). For candidates that were not
 confirmed, the confirmation fields repeat the sharp crossing (nothing was confirmed).
@@ -68,10 +74,10 @@ class Event:
     direction: int  # +1 up, -1 down
     outcome: str
     movement_start_ts: int  # the origin, or the onset crossing when start_reference == "onset"
-    origin_ts: int  # last moment of rest before the movement
+    origin_ts: int  # rolling local low (UP) / high (DOWN), not a trend reversal
     onset_ts: int
     sharp_ts: int
-    confirmation_ts: int  # significant distance reached; the sharp crossing if not confirmed
+    confirmation_ts: int  # additional continuation reached; sharp crossing if not confirmed
     peak_ts: int
     end_ts: int
     origin_price: float
@@ -82,7 +88,7 @@ class Event:
     sigma_bps: float
     onset_bps: float
     sharp_bps: float
-    confirm_bps: float  # the significant distance
+    confirm_bps: float  # cumulative move from origin at confirmation
     strong_bps: float
     peak_bps: float
     strength: int
@@ -112,12 +118,14 @@ class Sample:
 def thresholds(
     cfg: ImpulseLabelConfig, sigma: float, spread_bps: float
 ) -> tuple[float, float, float, float]:
-    """(onset, sharp, significant, strong) distances in bps, each at least the one before."""
+    """Return onset, sharp-impulse, additional-continuation and strong distances in bps."""
     cost = cfg.cost_multiple * (cfg.round_trip_fee_bps + spread_bps)
     onset = max(cfg.onset_multiplier * sigma, cfg.onset_min_bps)
     sharp = max(cfg.sharp_multiplier * sigma, cfg.sharp_min_bps, onset)
-    significant = max(cfg.significant_multiplier * sigma, cfg.significant_min_bps, cost, sharp)
-    strong = max(cfg.strong_multiplier * sigma, cfg.strong_min_bps, significant)
+    significant = max(cfg.significant_multiplier * sigma, cfg.significant_min_bps, cost)
+    # Strength is measured as total excursion from the original reference, so it must
+    # never sit below the minimum sharp-plus-continuation distance.
+    strong = max(cfg.strong_multiplier * sigma, cfg.strong_min_bps, sharp + significant)
     return onset, sharp, significant, strong
 
 
@@ -141,7 +149,7 @@ def _scan(
     i = 0
     while i < n:
         while window and key[window[-1]] >= key[i]:
-            window.pop()  # on ties the latest origin survives: the last moment of rest
+            window.pop()  # on ties the latest local reference survives
         window.append(i)
         while ts[window[0]] < ts[i] - cfg.sharp_window_ms:
             window.popleft()
@@ -192,28 +200,42 @@ def _follow(
             sgn, outcome, int(ts[start]), int(ts[o]), int(ts[j]), int(ts[s]), int(ts[confirm_i]),
             int(ts[peak_i]), int(end_ts), float(origin), float(px[j]), float(px[s]),
             float(px[confirm_i]), float(px[peak_i]), float(sigma), float(onset_bps),
-            float(sharp_bps), float(significant_bps), float(strong_bps), float(peak_bps),
+            float(sharp_bps), float(move(confirm_i)), float(strong_bps), float(peak_bps),
             strength, int(ts[peak_i] - ts[start]),
         )
 
-    # step 2: the move continues the same way to the significant distance, within the time
-    # allowed and giving back at most the allowed pullback from its running peak
+    # Step 1 must itself be clean: reject a meaningful retracement before the sharp
+    # threshold is completed. This is deliberately stricter than the continuation phase.
+    peak_i = o
+    peak = float(gain[0])
+    impulse_tolerance = cfg.impulse_pullback_fraction * sharp_bps
+    for q in range(o + 1, s + 1):
+        m = float(gain[q - o])
+        if m > peak:
+            peak_i, peak = q, m
+        elif peak - m > impulse_tolerance:
+            # The sharp impulse never completed cleanly. Drop this candidate entirely and
+            # restart from the pullback point; a later clean acceleration may form a new one.
+            return None, q
+
+    # Step 2 must add a NEW move beyond the peak already achieved by the sharp impulse.
+    # Merely reaching the old total-distance threshold during the impulse is not continuation.
+    impulse_peak = peak
+    continuation_target = impulse_peak + significant_bps
     tolerance = cfg.pullback_fraction * sharp_bps
     limit = int(ts[s]) + cfg.continuation_window_ms
-    peak_i = o + int(np.argmax(gain))
-    peak = float(gain[peak_i - o])
     confirm_i = None
     for q in range(s + 1, n):
         if ts[q] > limit:  # out of time: the move stalled
             return event(FALSE_BREAKOUT, s, peak_i, limit, NO_STRENGTH, peak), q
         m = move(q)
-        if m >= significant_bps:
+        if m >= continuation_target:
             confirm_i = q
             break
         if m > peak:
             peak_i, peak = q, m
         elif peak - m > tolerance:  # pulled back too far: the move faded
-            return event(FALSE_BREAKOUT, s, peak_i, ts[q], NO_STRENGTH, peak), q
+            return event(FALSE_BREAKOUT, s, peak_i, int(ts[q]), NO_STRENGTH, peak), q
     if confirm_i is None:
         # the data ends first. Past the time limit the move did stall; before it, unknown.
         outcome = FALSE_BREAKOUT if limit <= valid_end else INCOMPLETE
