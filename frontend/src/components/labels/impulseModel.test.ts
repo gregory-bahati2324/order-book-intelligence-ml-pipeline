@@ -87,11 +87,12 @@ describe('describeEvent', () => {
     expect(text).toMatch(/peaked at 8.00 bps/)
     expect(d.steps[0]).toMatch(/must end before/)
   })
-  it('explains every rejection and says no decision near it is labelled', () => {
+  it('keeps false-breakout direction as a training class without calling it a confirmed movement', () => {
     const fb = describeEvent(ev({ outcome: 'false_breakout', strength: -1, strength_name: null, confirmation_ts: 10_400 }))
-    expect(fb.headline).toMatch(/did not continue/)
-    expect(fb.steps.join(' ')).toMatch(/Step 2 failed/)
-    expect(fb.steps.join(' ')).toMatch(/not neutral either/)
+    expect(fb.headline).toMatch(/UP training candidate.*false breakout/)
+    expect(fb.steps.join(' ')).toMatch(/failed continuation/)
+    expect(fb.steps.join(' ')).toMatch(/not a confirmed movement/)
+    expect(fb.steps.join(' ')).toMatch(/direction \(UP\) is retained as a training class/)
     expect(describeEvent(ev({ outcome: 'overlap_suppressed' })).steps.join(' ')).toMatch(/undoes a false breakout/)
     expect(describeEvent(ev({ outcome: 'incomplete' })).headline).toMatch(/Unknown/)
   })

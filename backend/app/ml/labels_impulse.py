@@ -69,7 +69,7 @@ STRENGTH_NAMES = {SMALL: "small", STRONG: "strong"}
 
 @dataclass
 class Event:
-    """One candidate movement. Only ``outcome == "movement"`` events become labels."""
+    """One candidate movement; confirmed and completed false-breakout events can label samples."""
 
     direction: int  # +1 up, -1 down
     outcome: str
@@ -356,14 +356,18 @@ def select_samples(
 ) -> list[Sample]:
     """Labelled decisions of one segment, chronological.
 
-    UP/DOWN: for each kept movement, ``event_samples`` decisions at or before
-    ``movement_start_ts - onset_lead_ms`` (so the model input always ends strictly before the
-    movement starts). NEUTRAL: decisions outside every zone, with enough history and a fully
-    known quiet future, at least ``neutral_spacing_ms`` apart."""
+    UP/DOWN: for each confirmed movement or completed false-breakout candidate,
+    ``event_samples`` decisions at or before ``movement_start_ts - onset_lead_ms`` (so the model
+    input always ends strictly before the candidate starts). NEUTRAL: decisions outside every
+    zone, with enough history and a fully known quiet future, at least ``neutral_spacing_ms``
+    apart."""
     obs_ts = np.asarray(obs_ts, np.int64)
     samples: dict[int, Sample] = {}
     for k, e in enumerate(events):
-        if e.outcome != MOVEMENT:
+        # Only these two completed outcomes represent eligible directional candidates.
+        # Keep the original outcome untouched for diagnostics; INCOMPLETE and
+        # OVERLAP_SUPPRESSED remain excluded.
+        if e.outcome not in (MOVEMENT, FALSE_BREAKOUT):
             continue
         for m in range(cfg.event_samples):
             target = e.movement_start_ts - cfg.onset_lead_ms - m * cfg.event_sample_spacing_ms

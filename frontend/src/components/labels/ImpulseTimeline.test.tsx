@@ -46,7 +46,9 @@ describe('ImpulseTimeline', () => {
     hidden.unmount()
     const shown = render(<ImpulseTimeline data={data} compare={[event(9, {})]} selected={null} showRejected onPick={() => {}} />)
     expect(shown.container.querySelectorAll('circle.imp-rej')).toHaveLength(1)
+    expect(shown.container.querySelector('circle.imp-rej.false-breakout.up')).toBeTruthy()
     expect(shown.container.querySelectorAll('rect.imp-bar')).toHaveLength(3 + 1 + 0) // A: 3 events, B: 1
+    expect(shown.container.querySelector('rect.imp-bar.false-breakout.up')).toBeTruthy()
     expect(shown.getByText('A')).toBeTruthy()
     expect(shown.getByText('B')).toBeTruthy()
   })

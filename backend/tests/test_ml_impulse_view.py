@@ -41,7 +41,7 @@ def test_preview_returns_events_samples_and_a_summary_without_storing_anything()
     out, lo, cfg = run_preview()
     assert out["events"] and out["samples"]
     s = out["summary"]
-    assert s["UP"] + s["DOWN"] == s["small"] + s["strong"] > 10
+    assert s["UP"] + s["DOWN"] == s["small"] + s["strong"] + s["false_breakout"] > 10
     assert s["samples_UP"] + s["samples_DOWN"] > 0 and s["samples_NEUTRAL"] > 0
     assert all(lo <= e["movement_start_ts"] < lo + 800_000 for e in out["events"])
     json.dumps(out)  # JSON-ready as it is
@@ -60,7 +60,8 @@ def test_two_configurations_can_be_compared_on_the_same_window():
     looser, _, _ = run_preview({"sharp_multiplier": 1.0, "sharp_min_bps": 1.5,
                                 "significant_multiplier": 0.5, "significant_min_bps": 0.5,
                                 "strong_multiplier": 3.0, "strong_min_bps": 6.0})
-    n = lambda r: r["summary"]["UP"] + r["summary"]["DOWN"]  # noqa: E731
+    # Directional navigation includes false breakouts; compare confirmed movements here.
+    n = lambda r: r["summary"]["small"] + r["summary"]["strong"]  # noqa: E731
     assert n(stricter) < n(a) < n(looser)
     # a smaller pullback allowance and a shorter continuation window accept fewer movements
     tight, _, _ = run_preview({"pullback_fraction": 0.05, "continuation_window_ms": 2_000})
@@ -105,8 +106,8 @@ def test_find_steps_through_events_of_each_kind_both_ways():
     ev = _events()
     sts, sl = np.array([100, 200, 300], np.int64), np.array([1, 2, 1], np.int8)
     f = lambda kind, ts, d="next": IV.find(kind, d, ts, ev, sts, sl)  # noqa: E731
-    assert f("UP", 0)["ts_ms"] == 1_000 and f("UP", 1_000)["ts_ms"] == 4_000
-    assert f("UP", 4_000)["ts_ms"] is None and f("UP", 4_000, "prev")["ts_ms"] == 1_000
+    assert f("UP", 0)["ts_ms"] == 1_000 and f("UP", 1_000)["ts_ms"] == 3_000
+    assert f("UP", 4_000)["ts_ms"] is None and f("UP", 4_000, "prev")["ts_ms"] == 3_000
     assert f("DOWN", 0)["ts_ms"] == 2_000 and f("DOWN", 0)["episodes"] == 1  # suppressed excluded
     assert f("STRONG", 0)["episodes"] == 2 and f("SMALL", 0)["ts_ms"] == 1_000
     assert f("FALSE_BREAKOUT", 0)["ts_ms"] == 3_000 and f("OVERLAP", 0)["ts_ms"] == 5_000
@@ -122,7 +123,7 @@ def test_find_steps_through_events_of_each_kind_both_ways():
 def test_summary_counts_are_consistent_with_events_and_samples():
     ev = _events()
     s = IV.summarize(ev, [(L.UP, 0), (L.DOWN, 1), (L.NEUTRAL, -1), (L.NEUTRAL, -1)])
-    assert (s["UP"], s["DOWN"], s["small"], s["strong"]) == (2, 1, 1, 2)
+    assert (s["UP"], s["DOWN"], s["small"], s["strong"]) == (3, 1, 1, 2)
     assert (s["false_breakout"], s["overlap_suppressed"], s["incomplete"]) == (1, 1, 0)
     assert (s["samples_UP"], s["samples_DOWN"], s["samples_NEUTRAL"]) == (1, 1, 2)
     assert IV.nearest_event(ev, 2_900)["event_id"] == 2 and IV.nearest_event([], 5) is None

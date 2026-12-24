@@ -121,7 +121,8 @@ export function describeEvent(e: ImpulseEvent): Explanation {
     return { headline: `${e.label_name} movement (${e.strength_name})`, steps }
   }
   if (e.outcome === 'false_breakout') {
-    steps.push(`The completed sharp impulse failed continuation: the cumulative move reached ${bps(e.confirm_bps)} and its best was ${bps(e.peak_bps)} before stalling or exceeding the continuation pullback limit (${at(e.end_ts, e.movement_start_ts)}). Not a movement, and not neutral either, so no decision near it is labelled.`)
+    steps.push(`The completed sharp impulse failed continuation: the cumulative move reached ${bps(e.confirm_bps)} and its best was ${bps(e.peak_bps)} before stalling or exceeding the continuation pullback limit (${at(e.end_ts, e.movement_start_ts)}). It is not a confirmed movement and is not NEUTRAL. Its direction (${e.label_name}) is retained as a training class, and eligible decisions before this candidate are selected for that directional class.`)
+    return { headline: `${e.label_name} training candidate — false breakout`, steps }
   } else if (e.outcome === 'overlap_suppressed') {
     steps.push('It overlaps a movement confirmed earlier, or only undoes a false breakout, so it is not counted as a separate movement and no decision near it is labelled.')
   } else {

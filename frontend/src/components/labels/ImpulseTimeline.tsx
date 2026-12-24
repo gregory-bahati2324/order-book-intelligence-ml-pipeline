@@ -20,7 +20,9 @@ function Lane({ label, events, y, x, start, end }: { label: string; events: Impu
       {events.filter((e) => e.movement_start_ts < end && e.peak_ts >= start).map((e) => {
         const left = x(Math.max(start, e.movement_start_ts))
         const w = Math.max(2, x(Math.min(end, Math.max(e.peak_ts, e.confirmation_ts))) - left)
-        const cls = e.outcome === 'movement' ? `${side(e)} ${e.strength_name}` : 'rej'
+        const cls = e.outcome === 'movement'
+          ? `${side(e)} ${e.strength_name}`
+          : e.outcome === 'false_breakout' ? `false-breakout ${side(e)}` : 'rej'
         return <rect key={e.event_id} className={`imp-bar ${cls}`} x={left} y={y} width={w} height={LANE_H - 2} rx={2} />
       })}
     </g>
@@ -67,9 +69,9 @@ export function ImpulseTimeline({ data, compare, selected, showRejected, onPick 
   const under = hover == null ? undefined : shown.find((e) => hover >= e.movement_start_ts && hover <= Math.max(e.peak_ts, e.confirmation_ts))
   const bucket = hover == null ? null : Math.min(n - 1, Math.floor((hover - data.start_ms) / data.bucket_ms))
   const readout = hover == null
-    ? 'Tap or click a movement to open it.'
+    ? 'Tap or click a candidate to open its details.'
     : under
-      ? `${under.outcome === 'movement' ? `${under.label_name} ${under.strength_name}` : under.outcome.replaceAll('_', ' ')} · ${fmtTime(under.movement_start_ts)} · sharp in ${secs(under.sharp_ts - under.origin_ts)}${under.outcome === 'movement' ? ` · continued · peak ${under.peak_bps.toFixed(2)} bps` : ''}`
+      ? `${under.outcome === 'movement' ? `${under.label_name} confirmed movement (${under.strength_name})` : under.outcome === 'false_breakout' ? `${under.label_name} directional training candidate · false breakout` : under.outcome.replaceAll('_', ' ')} · ${fmtTime(under.movement_start_ts)} · sharp in ${secs(under.sharp_ts - under.origin_ts)}${under.outcome === 'movement' ? ` · continued · peak ${under.peak_bps.toFixed(2)} bps` : ''}`
       : `${fmtTime(hover)} · ${STACK.map(([k]) => `${k.toLowerCase()} ${data.counts[k][bucket ?? 0] ?? 0}`).join(' · ')} decisions`
   const d = priceDecimals(max)
   const most = Math.max(1, ...Array.from({ length: n }, (_, i) => STACK.reduce((a, [k]) => a + (data.counts[k][i] ?? 0), 0)))
@@ -77,7 +79,7 @@ export function ImpulseTimeline({ data, compare, selected, showRejected, onPick 
 
   return (
     <div ref={ref} className="lbl-chart">
-      <svg width={width} height={height} role="img" aria-label="Mid price with the sharp move, continuation and peak of each movement" className="lbl-click"
+      <svg width={width} height={height} role="img" aria-label="Mid price with confirmed movements and directional false-breakout candidates" className="lbl-click"
         onPointerMove={(e) => setHover(timeAt(e))} onPointerLeave={() => setHover(null)}
         onClick={(e) => { const t = timeAt(e as unknown as PointerEvent<SVGSVGElement>); if (t != null) onPick(t) }}>
         {mids.length > 0 && ticks(min, max, 3).map((p) => (
@@ -90,8 +92,8 @@ export function ImpulseTimeline({ data, compare, selected, showRejected, onPick 
         {shown.map((e) => {
           if (e.outcome !== 'movement') {
             return (
-              <circle key={e.event_id} className="imp-rej" cx={x(e.movement_start_ts)} cy={y(startPrice(e))} r={5} pointerEvents="none">
-                <title>{`${e.label_name} candidate: ${e.outcome.replaceAll('_', ' ')} · ${fmtTime(e.movement_start_ts)}`}</title>
+              <circle key={e.event_id} className={`imp-rej ${e.outcome === 'false_breakout' ? `false-breakout ${side(e)}` : ''}`} cx={x(e.movement_start_ts)} cy={y(startPrice(e))} r={5} pointerEvents="none">
+                <title>{`${e.outcome === 'false_breakout' ? `${e.label_name} directional training candidate` : `${e.label_name} candidate`}: ${e.outcome.replaceAll('_', ' ')} · ${fmtTime(e.movement_start_ts)}`}</title>
               </circle>
             )
           }

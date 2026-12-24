@@ -62,10 +62,11 @@ def bucket_counts(
 
 
 def _matches(kind: str, e: dict) -> bool:
+    directional = e["outcome"] in (LI.MOVEMENT, LI.FALSE_BREAKOUT)
     movement = e["outcome"] == LI.MOVEMENT
     return {
-        "UP": movement and e["direction"] > 0,
-        "DOWN": movement and e["direction"] < 0,
+        "UP": directional and e["direction"] > 0,
+        "DOWN": directional and e["direction"] < 0,
         "STRONG": movement and e["strength"] == LI.STRONG,
         "SMALL": movement and e["strength"] == LI.SMALL,
         "FALSE_BREAKOUT": e["outcome"] == LI.FALSE_BREAKOUT,
@@ -106,10 +107,12 @@ def summarize(events: Iterable[dict], samples: Iterable[tuple[int, int]]) -> dic
     """Counts for comparing two configurations. ``samples`` = (label, event_index) pairs."""
     events = list(events)
     movements = [e for e in events if e["outcome"] == LI.MOVEMENT]
+    directional = [e for e in events
+                   if e["outcome"] in (LI.MOVEMENT, LI.FALSE_BREAKOUT)]
     labels = [label for label, _ in samples]
     return {
-        "UP": sum(e["direction"] > 0 for e in movements),
-        "DOWN": sum(e["direction"] < 0 for e in movements),
+        "UP": sum(e["direction"] > 0 for e in directional),
+        "DOWN": sum(e["direction"] < 0 for e in directional),
         "small": sum(e["strength"] == LI.SMALL for e in movements),
         "strong": sum(e["strength"] == LI.STRONG for e in movements),
         "false_breakout": sum(e["outcome"] == LI.FALSE_BREAKOUT for e in events),

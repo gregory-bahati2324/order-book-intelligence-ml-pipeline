@@ -29,7 +29,8 @@ export function ImpulseEventChart({ detail }: { detail: ImpulseEventDetail }) {
   if (lastInput != null && before.length && after[0]?.[0] !== lastInput) after.unshift([lastInput, before[before.length - 1]![1]])
   const levels: [string, number, string][] = [
     ['origin', lv.origin, 'lbl-cross'], ['onset', lv.onset, `lbl-barrier ${side} faint`],
-    ['sharp', lv.sharp, `lbl-barrier ${side}`], ['significant', lv.confirm, `lbl-barrier ${side}`],
+    ['sharp', lv.sharp, `lbl-barrier ${side}`],
+    ...(moved ? [['significant', lv.confirm, `lbl-barrier ${side}`] as [string, number, string]] : []),
     ['strong', lv.strong, `lbl-barrier ${side} dotted`],
   ]
   const marks: [string, number][] = [['start', e.movement_start_ts], ['onset', e.onset_ts], ['sharp', e.sharp_ts], ...(moved ? ([['confirmed', e.confirmation_ts], ['peak', e.peak_ts]] as [string, number][]) : []), ['end', e.end_ts]]
@@ -38,7 +39,7 @@ export function ImpulseEventChart({ detail }: { detail: ImpulseEventDetail }) {
 
   return (
     <div ref={ref} className="lbl-chart">
-      <svg width={width} height={H} role="img" aria-label={`${e.label_name} candidate: price, sharp move, continuation and peak`}>
+      <svg width={width} height={H} role="img" aria-label={moved ? `${e.label_name} confirmed movement: price, sharp move, continuation and peak` : `${e.label_name} false-breakout candidate: price and failed continuation`}>
         {lastInput != null && <rect className="lbl-zone-input" x={M.left} y={M.top} width={Math.max(0, x(lastInput) - M.left)} height={H - M.top - M.bottom} />}
         {lastInput != null && <rect className="lbl-zone-future" x={x(lastInput)} y={M.top} width={Math.max(0, width - M.right - x(lastInput))} height={H - M.top - M.bottom} />}
         {ticks(min, max, 4).map((p) => (

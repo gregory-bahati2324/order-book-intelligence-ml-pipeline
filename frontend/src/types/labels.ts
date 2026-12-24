@@ -151,7 +151,7 @@ export interface ImpulseSet {
   last_ts_ms: number
 }
 
-/** One candidate movement. Only outcome "movement" is an UP / DOWN label. */
+/** One directional candidate. Completed false_breakout events retain UP/DOWN direction for training; only movement is confirmed. */
 export interface ImpulseEvent {
   event_id: number
   segment_id: number
@@ -182,7 +182,7 @@ export interface ImpulseEvent {
   confirm_bps: number
   strong_bps: number
   peak_bps: number
-  /** 0 small, 1 strong, -1 not a movement. Metadata, never a class. */
+  /** 0 small, 1 strong, -1 not a confirmed movement. Metadata, never a class. */
   strength: number
   strength_name: 'small' | 'strong' | null
   duration_ms: number

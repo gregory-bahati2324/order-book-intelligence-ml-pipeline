@@ -14,7 +14,7 @@ import { fmtTime } from '@/utils/format'
 const WINDOWS = [60_000, 120_000, 300_000, 900_000]
 const KINDS: ImpulseFindKind[] = ['UP', 'DOWN', 'STRONG', 'SMALL', 'FALSE_BREAKOUT', 'OVERLAP', 'NEUTRAL']
 const KIND_TEXT: Record<ImpulseFindKind, string> = {
-  UP: 'UP movement', DOWN: 'DOWN movement', STRONG: 'strong movement', SMALL: 'small movement',
+  UP: 'UP training direction', DOWN: 'DOWN training direction', STRONG: 'strong movement', SMALL: 'small movement',
   FALSE_BREAKOUT: 'false breakout', OVERLAP: 'suppressed overlap', NEUTRAL: 'NEUTRAL decision',
 }
 const pct = (v: number) => `${Math.round(v * 100)}%`
@@ -144,13 +144,13 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
 
   return (
     <>
-      <Panel title="How a movement gets its label">
+      <Panel title="How candidates receive training labels">
         <div className="lbl-pad">
           <ol className="lbl-rules">
             <li>A point is labelled by what the price does right after it, found on the price path rather than decided for every {set.cadence_ms} ms timestamp. Distances are {cfg.vol_method === 'atr' ? 'average-true-range' : 'realized'} volatility over the previous {secs(cfg.vol_lookback_ms)}, never below a floor in bps.</li>
             <li><b>Step 1, sharp impulse:</b> within {secs(cfg.sharp_window_ms)} the price moves {cfg.sharp_multiplier}× volatility (at least {cfg.sharp_min_bps} bps) away from a recent local reference, up or down. No market-wide reversal is required. During this phase, maximum pullback is {Math.round(cfg.impulse_pullback_fraction * 100)}% of the sharp distance.</li>
             <li><b>Step 2, continuation:</b> only after the sharp impulse, price must extend by another {cfg.significant_multiplier}× volatility (at least {cfg.significant_min_bps} bps) in the same direction within {secs(cfg.continuation_window_ms)}, giving back at most {Math.round(cfg.pullback_fraction * 100)}% of the sharp distance. If it stalls or pulls back more, it is a false breakout.</li>
-            <li><b>▲ UP / ▼ DOWN</b> are the movements that pass both steps, <b>small</b> or <b>strong</b> (strong uses a total peak threshold of at least the sharp plus continuation distances, and the configured strong floor). That is metadata, not another label. The decision ends at least {cfg.onset_lead_ms} ms before the start, so the model never sees any of it.</li>
+            <li><b>▲ UP / ▼ DOWN</b> are directional training classes. Confirmed movements qualify after both steps; completed <b>false-breakout candidates</b> also contribute UP/DOWN training decisions based on their sharp-impulse direction. A false breakout is not a confirmed movement and is never NEUTRAL. <b>Small</b> and <b>strong</b> describe confirmed-movement strength only. Training decisions end at least {cfg.onset_lead_ms} ms before the candidate start, so the model never sees the future move.</li>
             <li><b>● NEUTRAL</b> decisions come only from quiet periods: no movement starts within {secs(cfg.neutral_horizon_ms)} after them, none ended within {secs(cfg.neutral_cooldown_ms)} before, and at least {secs(cfg.neutral_spacing_ms)} apart.</li>
           </ol>
         </div>
@@ -166,11 +166,19 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
               <tr><td>● NEUTRAL</td><td colSpan={2}>quiet periods only</td><td>{set.samples.NEUTRAL}</td></tr>
             </tbody>
           </table>
-          <p className="lbl-note">Not labelled: {o.false_breakout} sharp moves that did not continue (false breakouts), {o.overlap_suppressed} suppressed overlaps, {o.incomplete} unjudged at the end of data.</p>
+          <div className="imp-outcomes">
+            <h4>Candidate outcomes (not movement counts)</h4>
+            <ul className="imp-outcome-list">
+              <li><b>{o.false_breakout.toLocaleString('en-US')}</b> false breakouts: completed sharp impulses that failed continuation; their selected pre-event decisions are included in the UP/DOWN training counts above.</li>
+              <li><b>{o.overlap_suppressed.toLocaleString('en-US')}</b> overlap-suppressed candidates: excluded from directional training.</li>
+              <li><b>{o.incomplete.toLocaleString('en-US')}</b> incomplete candidates: not judged because the available data ended too early; excluded from directional training.</li>
+            </ul>
+          </div>
+          <p className="lbl-note">The movement columns count confirmed events only. The training-decision columns include eligible decisions before confirmed movements and completed false breakouts.</p>
         </div>
       </Panel>
 
-      <Panel title="Movements over time" actions={<Seg label="Time window" options={WINDOWS} value={windowMs} text={(w) => `${w / 60_000} min`} onChange={(w) => { setWindow(w); setCompare(null); setStart(Math.min(Math.max(set.first_ts_ms, ts - w / 4), Math.max(set.first_ts_ms, set.last_ts_ms - w))) }} />}>
+      <Panel title="Candidates over time" actions={<Seg label="Time window" options={WINDOWS} value={windowMs} text={(w) => `${w / 60_000} min`} onChange={(w) => { setWindow(w); setCompare(null); setStart(Math.min(Math.max(set.first_ts_ms, ts - w / 4), Math.max(set.first_ts_ms, set.last_ts_ms - w))) }} />}>
         {timeline.error ? <ErrorNotice title="Timeline could not be loaded" message={timeline.error.message} onRetry={timeline.reload} />
           : !timeline.data ? <Skeleton label="Loading timeline" />
           : <ImpulseTimeline data={timeline.data} compare={compare} selected={data?.event.movement_start_ts ?? ts} showRejected={showRejected} onPick={open} />}
@@ -183,13 +191,14 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
             <li><svg width="12" height="12" aria-hidden><path d="M6,1l5,5l-5,5l-5,-5z" className="imp-confirm up" /></svg>continued to the significant distance</li>
             <li><svg width="12" height="12" aria-hidden><rect x="3" y="3" width="6" height="6" className="imp-peak" /></svg>peak</li>
             <li>thick line: the movement (thicker = strong)</li>
-            <li><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4.5" className="imp-rej" /></svg>rejected candidate</li>
+            <li><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4.5" className="imp-rej false-breakout up" /></svg>false breakout: direction retained for UP/DOWN training</li>
+            <li><svg width="12" height="12" aria-hidden><circle cx="6" cy="6" r="4.5" className="imp-rej" /></svg>overlap-suppressed candidate: excluded</li>
           </ul>
           <label className="imp-check"><input type="checkbox" checked={showRejected} onChange={(e) => setShowRejected(e.target.checked)} /> Show rejected candidates (false breakouts, suppressed overlaps)</label>
         </div>
       </Panel>
 
-      <Panel title="One movement">
+      <Panel title="One candidate / movement">
         <div className="lbl-pad lbl-controls">
           <label>Find <select className="ctl" value={kind} onChange={(e) => { setKind(e.target.value as ImpulseFindKind); setMessage('') }}>{KINDS.map((k) => <option key={k} value={k}>{KIND_TEXT[k]}</option>)}</select></label>
           <button type="button" className="ctl" onClick={() => void jump('prev')}>← Previous</button>
@@ -203,8 +212,8 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
           : (
             <>
               <div className="lbl-pad">
-                <p className="muted">Start at {fmtTime(data.event.movement_start_ts)}.{String(data.event.movement_start_ts % 1000).padStart(3, '0')} local time · confirmed {fmtTime(data.event.confirmation_ts)}.{String(data.event.confirmation_ts % 1000).padStart(3, '0')}</p>
-                <h3 className="lbl-headline">{data.event.outcome === 'movement' && <span className={`lbl-chip ${data.event.label_name.toLowerCase()}`} aria-hidden>{data.event.direction > 0 ? '▲' : '▼'}</span>}{why.headline}</h3>
+                <p className="muted">Start at {fmtTime(data.event.movement_start_ts)}.{String(data.event.movement_start_ts % 1000).padStart(3, '0')} local time · {data.event.outcome === 'movement' ? 'confirmed' : data.event.outcome === 'false_breakout' ? 'continuation failed' : data.event.outcome.replaceAll('_', ' ')} at {fmtTime(data.event.outcome === 'movement' ? data.event.confirmation_ts : data.event.end_ts)}.{String((data.event.outcome === 'movement' ? data.event.confirmation_ts : data.event.end_ts) % 1000).padStart(3, '0')}</p>
+                <h3 className="lbl-headline">{(data.event.outcome === 'movement' || data.event.outcome === 'false_breakout') && <span className={`lbl-chip ${data.event.label_name.toLowerCase()}`} aria-hidden>{data.event.direction > 0 ? '▲' : '▼'}</span>}{why.headline}</h3>
               </div>
               <ImpulseEventChart detail={data} />
               <ul className="lbl-legend">
@@ -218,7 +227,7 @@ export function ImpulseExplorer({ set }: { set: ImpulseSet }) {
                 </div>
                 <div>
                   <h4>Decisions taken before it</h4>
-                  {data.decisions.length === 0 ? <p className="muted">None: this candidate is not a labelled movement.</p> : (
+                  {data.decisions.length === 0 ? <p className="muted">No training decisions were selected for this candidate in this label set. The event outcome remains visible separately from sample eligibility.</p> : (
                     <table className="lbl-table">
                       <thead><tr><th>Time</th><th>Label</th><th>Before the start</th></tr></thead>
                       <tbody>{data.decisions.map((r) => <tr key={r.ts_ms}><td>{fmtTime(r.ts_ms)}.{String(r.ts_ms % 1000).padStart(3, '0')}</td><td>{r.label_name}</td><td>{r.lead_ms} ms</td></tr>)}</tbody>

@@ -19,7 +19,7 @@ from app.analytics.features import FeatureConfig
 SCHEMA_VERSION = 1
 REPLAY_VERSION = "1.0.0"
 LABEL_VERSION = "1.0.0"  # legacy first-passage labels (labels.py); unchanged
-IMPULSE_LABEL_VERSION = "2.2.0"  # clean impulse + post-impulse continuation labels
+IMPULSE_LABEL_VERSION = "2.3.0"  # directional samples include completed false breakouts
 DATASET_VERSION = "1.0.0"
 
 

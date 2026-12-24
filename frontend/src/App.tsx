@@ -6,6 +6,8 @@ import { useAsync } from '@/hooks/useAsync'
 import { Header } from '@/layouts/Header'
 import { Dashboard } from '@/pages/Dashboard'
 import { LabelExplorer } from '@/pages/LabelExplorer'
+import { StrategyExplorer } from '@/pages/StrategyExplorer'
+import { StrategyLab } from '@/pages/StrategyLab'
 import { api } from '@/services/api'
 
 const SYMBOL_KEY = 'obis.symbol'
@@ -52,12 +54,12 @@ function Shell() {
   )
 }
 
-type View = 'market' | 'labels'
+type View = 'market' | 'labels' | 'lab' | 'explorer'
 
 function Views() {
-  const [view, setView] = useState<View>(() => (window.location.hash === '#labels' ? 'labels' : 'market'))
+  const [view, setView] = useState<View>(() => (window.location.hash === '#labels' ? 'labels' : window.location.hash === '#lab' ? 'lab' : window.location.hash === '#explorer' ? 'explorer' : 'market'))
   const show = (v: View) => {
-    window.history.replaceState(null, '', v === 'labels' ? '#labels' : window.location.pathname)
+    window.history.replaceState(null, '', v === 'market' ? window.location.pathname : `#${v}`)
     setView(v)
   }
   return (
@@ -66,10 +68,12 @@ function Views() {
         <div className="seg">
           <button type="button" aria-pressed={view === 'market'} onClick={() => show('market')}>Live market</button>
           <button type="button" aria-pressed={view === 'labels'} onClick={() => show('labels')}>Labels</button>
+          <button type="button" aria-pressed={view === 'lab'} onClick={() => show('lab')}>Strategy lab</button>
+          <button type="button" aria-pressed={view === 'explorer'} onClick={() => show('explorer')}>Strategy explorer</button>
         </div>
       </nav>
       {/* the label explorer reads stored research data and opens no market stream */}
-      {view === 'labels' ? <LabelExplorer /> : <Shell />}
+      {view === 'explorer' ? <StrategyExplorer /> : view === 'lab' ? <StrategyLab /> : view === 'labels' ? <LabelExplorer /> : <Shell />}
     </div>
   )
 }

@@ -67,6 +67,7 @@ class IngestionPipeline:
             on_state_change=self._isolated("on_state_change", on_state_change),
             on_applied=self._isolated("on_book_applied", on_book_applied),
         )
+        self.tap: Callable | None = None  # optional observer; must not raise
         # metrics
         self.messages = 0
         self.depth_events = 0
@@ -157,6 +158,8 @@ class IngestionPipeline:
             self._last_trade_mono = time.monotonic()
             self.storage.submit("trades", trade_row(event, self.exchange))
             self._on_trade(event)
+        if self.tap is not None:
+            self.tap(event)
         lat = time.perf_counter_ns() - t0
         self._lat_sum_ns += lat
         self.max_latency_ns = max(self.max_latency_ns, lat)

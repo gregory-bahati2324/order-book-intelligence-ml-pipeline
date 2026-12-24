@@ -115,7 +115,7 @@ def test_sharp_up_that_fails_then_a_real_fall_past_the_start_is_a_down_movement(
     # a sharp rise that is undone, then a fall that carries on well below where it began
     events, samples, _, _ = run([(0, 0), (400, 4), (900, -2), (2_500, -9), (5_000, -9)])
     assert [(e.label, e.outcome) for e in events] == [(UP, LI.FALSE_BREAKOUT), (DOWN, LI.MOVEMENT)]
-    assert UP not in {s.label for s in samples}
+    assert UP in {s.label for s in samples}  # rejected upward candidate is now a training label
     assert DOWN in {s.label for s in samples}
 
 
@@ -126,8 +126,8 @@ def test_a_failed_breakout_giving_its_move_back_is_not_a_down_movement():
     # The downward snap-back happens inside the strict impulse phase and is rejected as
     # an impulse, rather than being promoted to a separate DOWN movement.
     assert all(e.outcome != LI.MOVEMENT for e in events)
-    assert UP not in {s.label for s in samples} and DOWN not in {s.label for s in samples}
-    assert {s.label for s in samples} <= {NEUTRAL}
+    assert UP in {s.label for s in samples}  # completed rejected upward candidate
+    assert DOWN in {s.label for s in samples}  # completed rejected snap-back candidate
 
 
 # ------------------------------------------------------------------ impulse cleanliness and trend independence
@@ -139,7 +139,8 @@ def test_a_pullback_during_the_sharp_impulse_invalidates_the_candidate():
     wp = [(0, 0), (300, 2.0), (500, 1.8), (1_000, 4.0), (2_500, 8.0), (4_000, 8.0)]
     events, samples, _, _ = run(wp)
     assert not moves(events)
-    assert UP not in {s.label for s in samples}
+    assert UP in {s.label for s in samples}
+    assert all(e.outcome == LI.FALSE_BREAKOUT for e in events)
 
 
 def test_configured_tiny_impulse_pullback_can_be_tolerated():
@@ -167,14 +168,17 @@ def test_impulses_are_detected_inside_an_existing_downtrend_not_only_at_reversal
 # ------------------------------------------------------------------ continuation
 
 
-def test_a_sharp_move_that_stops_short_is_a_false_breakout_not_a_label():
+def test_a_sharp_move_that_stops_short_is_a_false_breakout_directional_label():
     events, samples, ts, c = run([(0, 0), (500, 4), (9_000, 4)], tail_ms=8_000)  # stalls at 4
     assert [e.outcome for e in events] == [LI.FALSE_BREAKOUT]
     fb = events[0]
     assert fb.strength == LI.NO_STRENGTH and fb.end_ts == fb.sharp_ts + c.continuation_window_ms
-    assert UP not in {s.label for s in samples}
+    directional = [s for s in samples if s.label != NEUTRAL]
+    assert directional and {s.label for s in directional} == {UP}
+    assert all(fb.outcome == LI.FALSE_BREAKOUT and s.event == 0 for s in directional)
     lo, hi = fb.movement_start_ts - c.neutral_horizon_ms, fb.end_ts + c.neutral_cooldown_ms
-    assert not [s for s in samples if lo <= s.ts <= hi]  # and not neutral either
+    assert not [s for s in samples if s.label == NEUTRAL and lo <= s.ts <= hi]
+    assert all(s.label == UP and s.event == 0 for s in directional)
 
 
 def test_a_sharp_move_that_fades_is_a_false_breakout():
@@ -198,7 +202,7 @@ def test_a_large_move_during_the_impulse_does_not_replace_post_impulse_continuat
     mid = BASE * (1 + bps / 1e4)
     events, samples = LI.label_segment(ts, np.zeros(len(ts)), ts, mid, int(ts[0]), int(ts[-1]), cfg())
     assert events and all(e.outcome != LI.MOVEMENT for e in events)
-    assert UP not in {s.label for s in samples}
+    assert UP in {s.label for s in samples}  # completed false breakout, not a confirmed movement
 
 
 # ------------------------------------------------------------------ the pullback
@@ -274,7 +278,7 @@ def test_data_ending_before_the_continuation_can_be_judged_is_incomplete():
     ts, mid = path([(0, 0), (500, 4)], tail_ms=600)  # sharp at +400 ms; data ends at +1100 ms
     events, samples = LI.label_segment(ts, np.zeros(len(ts)), ts, mid, int(ts[0]), int(ts[-1]), cfg())
     assert [e.outcome for e in events] == [LI.INCOMPLETE]
-    assert UP not in {s.label for s in samples}
+    assert UP not in {s.label for s in samples} and DOWN not in {s.label for s in samples}
 
 
 # ------------------------------------------------------------------ samples and leakage
@@ -291,9 +295,13 @@ def test_event_decisions_end_strictly_before_movement_start():
         for s in samples:
             if s.label != NEUTRAL:
                 e = ev[s.event]
-                assert e.outcome == LI.MOVEMENT and e.label == s.label
+                assert e.outcome in (LI.MOVEMENT, LI.FALSE_BREAKOUT) and e.label == s.label
                 assert s.ts <= e.movement_start_ts - c.onset_lead_ms  # strictly earlier
-                assert s.ts < e.onset_ts <= e.sharp_ts < e.confirmation_ts
+                assert s.ts < e.onset_ts <= e.sharp_ts <= e.confirmation_ts
+                if e.outcome == LI.MOVEMENT:
+                    assert e.sharp_ts < e.confirmation_ts
+                else:
+                    assert e.confirmation_ts == e.sharp_ts
 
 
 def test_neutral_samples_have_no_movement_start_in_their_future():

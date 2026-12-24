@@ -87,3 +87,14 @@
 .imp-param.edited label { color: var(--text); font-weight: 600; }
 .imp-problem { color: var(--warn); margin: 0; }
 .imp-cmd { display: block; overflow-x: auto; white-space: pre; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: 4px; font-size: 12px; }
+
+/* Completed false breakouts retain their directional training class while remaining
+   visually distinct from confirmed movements and non-directional exclusions. */
+.imp-rej.false-breakout.up { stroke: var(--lbl-up); stroke-width: 2; stroke-dasharray: 3 2; }
+.imp-rej.false-breakout.down { stroke: var(--lbl-down); stroke-width: 2; stroke-dasharray: 3 2; }
+.imp-bar.false-breakout.up { fill: none; stroke: var(--lbl-up); stroke-width: 1.8; stroke-dasharray: 3 2; }
+.imp-bar.false-breakout.down { fill: none; stroke: var(--lbl-down); stroke-width: 1.8; stroke-dasharray: 3 2; }
+.imp-outcomes { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.imp-outcomes h4 { margin: 4px 0 6px; }
+.imp-outcome-list { margin: 0; padding-left: 18px; font-size: 12px; }
+.imp-outcome-list li { margin: 4px 0; }

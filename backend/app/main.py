@@ -14,7 +14,7 @@ import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import analytics, health, labels, market, models, orderbook
+from app.api.routes import analytics, health, labels, market, models, orderbook, strategy_lab
 from app.api.websocket import market_stream
 from app.api.websocket.hub import ConnectionHub
 from app.config.settings import Settings, get_settings
@@ -58,10 +58,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,  # explicit list; never "*"
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST"],
         allow_headers=["Content-Type"],
     )
-    for r in (health, market, orderbook, analytics, models, labels):
+    for r in (health, market, orderbook, analytics, models, labels, strategy_lab):
         app.include_router(r.router, prefix="/api/v1")
     app.include_router(market_stream.router)
     return app

@@ -95,6 +95,26 @@ def test_onset_dataset_stores_metadata_events_and_passes_validation(tmp_path):
     assert total["NEUTRAL"] <= len(ts) * 100 / ICFG.neutral_spacing_ms
     assert total["NEUTRAL"] < len(ts) / 5
 
+    # Completed false-breakout events are present in the exported directional classes,
+    # while the event table retains their original outcome code.
+    false_breakouts = {
+        int(e.movement_start_ts): (L.UP if e.direction > 0 else L.DOWN)
+        for e in events if e.outcome == LI.FALSE_BREAKOUT
+    }
+    exported = {}
+    for split in ("train", "val", "test"):
+        z = np.load(d / f"samples_{split}.npz")
+        for start, label in zip(z["movement_start_ts"], z["label"], strict=True):
+            if int(start) in false_breakouts:
+                exported.setdefault(int(start), set()).add(int(label))
+    assert exported, "expected at least one completed false-breakout sample in the dataset"
+    assert all(expected in exported[start] for start, expected in false_breakouts.items()
+               if start in exported)
+    stored_events = np.load(d / "events.npz")
+    assert set(stored_events["outcome"]) >= {LI.OUTCOMES.index(LI.FALSE_BREAKOUT),
+                                             LI.OUTCOMES.index(LI.MOVEMENT)}
+    assert L.CLASS_NAMES == ("DOWN", "NEUTRAL", "UP")
+
 
 def test_model_input_is_a_function_of_the_features_alone(tmp_path):
     """No confirmation or future price information reaches the model input: features.npy is
